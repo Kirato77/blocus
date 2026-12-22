@@ -1,0 +1,30 @@
+{
+  "name": "blocus-mobile",
+  "private": true,
+  "description": "Blocus pour Android et iOS : la même interface, sur le stockage du téléphone.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node test.mjs",
+    "sync": "node build.mjs && cap sync"
+  },
+  "dependencies": {
+    "@capacitor/android": "9.2.0",
+    "@capacitor/app": "9.0.3",
+    "@capacitor/core": "9.2.0",
+    "@capacitor/filesystem": "9.0.0",
+    "@capacitor/ios": "9.2.0",
+    "@capacitor/share": "9.0.3",
+    "pdfjs-dist": "6.5.438"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.2.0"
+  },
+  "overrides": {
+    "plist": "5.0.1"
+  }
+}

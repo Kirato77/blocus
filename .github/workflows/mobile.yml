@@ -1,0 +1,261 @@
+name: Mobile
+
+# The Android and iOS apps, apart from the desktop workflows: a failure here never holds a desktop release back.
+#   Pull requests: builds both, runs the APK on an emulator and the iOS app on a simulator, and keeps the files as artifacts.
+#   The APK then carries the build machine's debug key: enough to try it, never to be published.
+#   After a successful Release run on main (or by hand, on main): builds them again and adds them to that release, if it
+#   is the latest one and does not have them yet. The APK needs the permanent key, in the secrets BLOCUS_ANDROID_KEYSTORE
+#   (PKCS#12 file in base64, alias « blocus ») and BLOCUS_ANDROID_KEYSTORE_PASSWORD; without it, only the IPA goes out.
+on:
+  pull_request:
+    paths: ['app/**', 'mobile/**', 'package.json', '.github/workflows/mobile.yml']
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-${{ github.event_name == 'pull_request' && github.head_ref || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # What Release has just published, not what came on main since.
+  COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+jobs:
+  check:
+    if: >-
+      github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      build: ${{ steps.release.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+      - id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then echo build=true >> "$GITHUB_OUTPUT"; exit 0; fi
+          tag="v$(jq -r .version package.json)"
+          latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest")"
+          if [ "$(jq -r .tag_name <<< "$latest")" != "$tag" ]; then echo "$tag is not the latest release."; exit 0; fi
+          if [ "$(jq '[.assets[].name | select(. == "blocus-android.apk" or . == "blocus-ios.ipa")] | length' <<< "$latest")" = 2 ]; then echo "$tag already has the mobile files."; exit 0; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo build=true >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts && npm test && npm run build
+        working-directory: mobile
+
+  android:
+    needs: check
+    if: needs.check.outputs.build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      permanent: ${{ steps.key.outputs.permanent }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('mobile/package-lock.json', 'mobile/android/**/*.gradle', 'mobile/android/gradle/wrapper/*.properties') }}
+          restore-keys: gradle-
+      - run: npm ci --ignore-scripts && npm run sync android
+        working-directory: mobile
+      - name: Permanent key (never in a pull request)
+        id: key
+        if: github.event_name != 'pull_request'
+        env:
+          KEYSTORE: ${{ secrets.BLOCUS_ANDROID_KEYSTORE }}
+          PASSWORD: ${{ secrets.BLOCUS_ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ] || [ -z "$PASSWORD" ]; then
+            echo "::warning::BLOCUS_ANDROID_KEYSTORE or BLOCUS_ANDROID_KEYSTORE_PASSWORD is missing: the APK will not be published."
+            exit 0
+          fi
+          base64 -d <<< "$KEYSTORE" > "$RUNNER_TEMP/blocus.p12"
+          echo "BLOCUS_ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/blocus.p12" >> "$GITHUB_ENV"
+          echo permanent=true >> "$GITHUB_OUTPUT"
+      - name: Build
+        working-directory: mobile/android
+        env:
+          BLOCUS_ANDROID_KEYSTORE_PASSWORD: ${{ steps.key.outputs.permanent && secrets.BLOCUS_ANDROID_KEYSTORE_PASSWORD || '' }}
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          ./gradlew --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/blocus-android.apk"
+      - name: Check the signature
+        env:
+          PERMANENT: ${{ steps.key.outputs.permanent }}
+        run: |
+          signature="$("$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs blocus-android.apk)"
+          grep 'certificate' <<< "$signature"
+          # An update signed with another key cannot replace the app: a debug key must never go out.
+          if [ "$PERMANENT" = true ] && grep -q 'CN=Android Debug' <<< "$signature"; then exit 1; fi
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/blocus.p12"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android
+          path: blocus-android.apk
+
+  android-test:
+    needs: android
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      IMAGE: system-images;android-36;google_apis;x86_64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android
+      - name: Start a phone
+        run: |
+          # The emulator needs the processor's virtualisation, closed to the runner's user by default.
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          (yes || true) | "$tools/sdkmanager" --install platform-tools emulator "$IMAGE" > /dev/null
+          # The two tools do not agree on the default place.
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd" && mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$tools/avdmanager" create avd --name telephone --package "$IMAGE" --device pixel_7
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd telephone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -camera-back emulated > emulator.log 2>&1 &
+          timeout 300 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -40 emulator.log; "$ANDROID_HOME/platform-tools/adb" devices; exit 1; }
+          "$ANDROID_HOME/platform-tools/adb" shell dumpsys package com.google.android.webview | grep -m1 versionName
+      - run: node mobile/tests/android.mjs blocus-android.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: android-screenshots
+          path: |
+            mobile/tests/ecrans
+            emulator.log
+          if-no-files-found: ignore
+
+  ios:
+    needs: check
+    if: needs.check.outputs.build
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - &swift
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm
+          key: swift-${{ hashFiles('mobile/package-lock.json') }}
+      - run: npm ci --ignore-scripts && npm run sync ios
+        working-directory: mobile
+      - name: Build without a signature
+        run: |
+          version="$(jq -r .version package.json)"
+          xcodebuild build -quiet \
+            -project mobile/ios/App/App.xcodeproj -scheme App -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$version" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/App.app Payload/
+          plutil -p Payload/App.app/Info.plist | grep -E 'CFBundleShortVersionString|MinimumOSVersion|CFBundleIdentifier'
+          test ! -e Payload/App.app/public/essai.js
+          zip -qry blocus-ios.ipa Payload
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ios
+          path: blocus-ios.ipa
+
+  ios-test:
+    needs: check
+    if: needs.check.outputs.build
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - *checkout
+      - *node
+      - *swift
+      - run: npm ci --ignore-scripts && npm run sync ios && node tests/ios-page.mjs
+        working-directory: mobile
+      - name: Build for the simulator while it starts
+        run: |
+          phone="$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPhone"))] | last | .udid')"
+          xcrun simctl boot "$phone"
+          xcodebuild build -quiet \
+            -project mobile/ios/App/App.xcodeproj -scheme App -configuration Release \
+            -sdk iphonesimulator -destination "id=$phone" -derivedDataPath build ONLY_ACTIVE_ARCH=YES
+          xcrun simctl bootstatus "$phone"
+          xcrun simctl list devices booted
+      - run: bash mobile/tests/ios.sh build/Build/Products/Release-iphonesimulator/App.app
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ios-screenshots
+          path: mobile/tests/ecrans
+          if-no-files-found: ignore
+
+  publish:
+    needs: [check, android, android-test, ios, ios-test]
+    if: needs.check.outputs.tag && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.check.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ios
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.android.outputs.permanent
+        with:
+          name: android
+      - name: Add the files the release does not have yet
+        run: |
+          present="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+          notes="$(gh release view "$TAG" --json body --jq .body)"
+          for file in blocus-android.apk blocus-ios.ipa; do
+            [ -e "$file" ] || continue
+            if grep -qxF "$file" <<< "$present"; then continue; fi
+            gh release upload "$TAG" "$file"
+            notes+="$(printf '\n\n- **%s** : `%s` (voir [Téléphone](https://github.com/%s#téléphone)). SHA-256 : `%s`' \
+              "$([ "$file" = blocus-ios.ipa ] && echo iPhone || echo Android)" "$file" "$GITHUB_REPOSITORY" "$(sha256sum "$file" | cut -d' ' -f1)")"
+          done
+          gh release edit "$TAG" --notes "$notes"

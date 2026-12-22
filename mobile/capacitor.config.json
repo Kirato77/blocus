@@ -1,0 +1,18 @@
+{
+  "appId": "io.github.kirato77.blocus",
+  "appName": "Blocus",
+  "webDir": "www",
+  "loggingBehavior": "none",
+  "zoomEnabled": true,
+  "server": {
+    "errorPath": "ancien.html"
+  },
+  "android": {
+    "minWebViewVersion": 123
+  },
+  "plugins": {
+    "SystemBars": {
+      "initialViewportFitValueHint": "cover"
+    }
+  }
+}

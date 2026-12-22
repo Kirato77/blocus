@@ -1,0 +1,304 @@
+// End-to-end check of the APK a student installs, on a running emulator:
+//   node tests/android.mjs <app.apk>
+// The page is driven through the WebView's DevTools (open on emulator images, whatever the app says), the phone
+// through adb. Screenshots go to tests/ecrans/.
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:https'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import assert from 'node:assert/strict'
+import { desktopExport, slides } from './fixtures.mjs'
+
+const [apk] = process.argv.slice(2)
+if (!apk) throw new Error('Usage: node tests/android.mjs <app.apk>')
+const id = 'io.github.kirato77.blocus'
+const screens = join(import.meta.dirname, 'ecrans')
+mkdirSync(screens, { recursive: true })
+const wait = ms => new Promise(done => setTimeout(done, ms))
+async function until(check, message, seconds = 20) {
+  for (const end = Date.now() + seconds * 1000; ;) {
+    const value = await check()
+    if (value) return value
+    if (Date.now() > end) throw new Error(message)
+    await wait(300)
+  }
+}
+const adb = (...args) => execFileSync('adb', args, { encoding: 'utf8', maxBuffer: 64 << 20 })
+const shell = (...args) => adb('shell', ...args)
+const back = () => shell('input', 'keyevent', 'KEYCODE_BACK')
+const shot = async name => { await wait(700); writeFileSync(join(screens, `android-${name}.png`), execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 64 << 20 })) }
+const onTop = () => shell('dumpsys', 'activity', 'activities').match(/(?:topResumedActivity|mResumedActivity|ResumedActivity)[^\n]*/)?.[0] ?? ''
+
+let page = null
+async function launch() {
+  shell('am', 'start', '-W', '-n', `${id}/.MainActivity`)
+  const pid = await until(() => spawnSync('adb', ['shell', 'pidof', id], { encoding: 'utf8' }).stdout.trim(), 'the app did not start')
+  await until(() => shell('cat', '/proc/net/unix').includes(`webview_devtools_remote_${pid}`), 'the WebView cannot be driven')
+  adb('forward', 'tcp:9333', `localabstract:webview_devtools_remote_${pid}`)
+  const target = await until(async () => (await fetch('http://127.0.0.1:9333/json/list').then(response => response.json(), () => [])).find(item => item.url.startsWith('https://localhost')), 'no page in the app')
+  const socket = new WebSocket(target.webSocketDebuggerUrl)
+  await new Promise((done, fail) => { socket.onopen = done; socket.onerror = fail })
+  const pending = new Map()
+  let count = 0
+  socket.onmessage = event => { const message = JSON.parse(event.data); pending.get(message.id)?.(message) }
+  const cdp = (method, params = {}) => new Promise(done => { pending.set(++count, done); socket.send(JSON.stringify({ id: count, method, params })) })
+  page = {
+    cdp,
+    async evaluate(expression) {
+      const { result, error } = await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true })
+      if (error || result.exceptionDetails) throw new Error(`${expression.slice(0, 200)}\n${error?.message ?? result.exceptionDetails.exception?.description ?? result.exceptionDetails.text}`)
+      return result.result.value
+    },
+  }
+  await until(() => page.evaluate('document.readyState === "complete" && document.querySelector("#view")?.childElementCount > 0'), 'the page stayed empty')
+}
+const kill = () => shell('am', 'force-stop', id)
+const text = () => page.evaluate('document.body.innerText')
+const sees = (wanted, seconds) => until(async () => (await text()).toLowerCase().includes(wanted.toLowerCase()), `« ${wanted} » is not on the screen`, seconds)
+const click = (label, within = 'document') => page.evaluate(`(() => {
+  const all = [...${within}.querySelectorAll('button, a, summary')].filter(item => item.checkVisibility())
+  const found = all.find(item => item.textContent.trim() === ${JSON.stringify(label)}) ?? all.find(item => item.textContent.includes(${JSON.stringify(label)}))
+  if (!found) throw new Error('no button « ' + ${JSON.stringify(label)} + ' »')
+  found.scrollIntoView({ block: 'center' }); found.click() })()`)
+const fill = (selector, value) => page.evaluate(`(() => { const field = document.querySelector(${JSON.stringify(selector)}); field.focus(); field.value = ${JSON.stringify(value)}; field.dispatchEvent(new Event('input', { bubbles: true })); field.dispatchEvent(new Event('change', { bubbles: true })) })()`)
+const give = (selector, name, content) => page.evaluate(`(() => { const files = new DataTransfer(); files.items.add(new File([Uint8Array.from(atob('${Buffer.from(content).toString('base64')}'), letter => letter.charCodeAt(0))], ${JSON.stringify(name)})); const input = document.querySelector(${JSON.stringify(selector)}); input.files = files.files; input.dispatchEvent(new Event('change')) })()`)
+const goTo = async (hash, wanted) => { await page.evaluate(`location.hash = ${JSON.stringify(hash)}; true`); await sees(wanted) }
+const saved = () => until(() => page.evaluate('document.querySelector("#save-state").textContent === "Enregistré"'), 'nothing says that it is saved')
+const files = () => shell('find', `/data/data/${id}/files/blocus`, '-type', 'f')
+const step = name => console.log(`• ${name}`)
+
+// A stand-in for api.anthropic.com on this machine, reached by the WebView through a rule of its command line.
+const asked = []
+const certificates = mkdtempSync(join(tmpdir(), 'blocus-certificat-'))
+execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=api.anthropic.com', '-addext', 'subjectAltName=DNS:api.anthropic.com', '-keyout', join(certificates, 'key.pem'), '-out', join(certificates, 'cert.pem')], { stdio: 'ignore' })
+const fake = createServer({ key: readFileSync(join(certificates, 'key.pem')), cert: readFileSync(join(certificates, 'cert.pem')) }, async (request, response) => {
+  const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*, x-api-key, anthropic-version, content-type, anthropic-dangerous-direct-browser-access' }
+  if (request.method === 'OPTIONS') return response.writeHead(200, cors).end()
+  let body = ''
+  for await (const chunk of request) body += chunk
+  asked.push({ headers: request.headers, body: JSON.parse(body) })
+  response.writeHead(200, { ...cors, 'content-type': 'text/event-stream' })
+  const send = event => response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+  send({ type: 'message_start', message: { id: 'msg_essai' } })
+  for (const piece of ['Un arbre de ', '6 sommets possède **5 arêtes** ', '[p. 2].']) { send({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: piece } }); await wait(400) }
+  send({ type: 'message_delta', delta: { stop_reason: 'end_turn' } })
+  send({ type: 'message_stop' })
+  response.end()
+})
+
+try {
+  adb('root')
+  await wait(3000)
+  adb('wait-for-device')
+  shell('cmd', 'uimode', 'night', 'no')
+  spawnSync('adb', ['uninstall', id])
+  shell('rm', '-f', '/data/local/tmp/webview-command-line')
+  adb('install', '-r', apk)
+  assert.ok(!/android\.permission\.(CAMERA|READ|WRITE|RECORD|ACCESS_FINE)/.test(shell('dumpsys', 'package', id).split('install permissions')[0]), 'the app asks for a permission it does not need')
+
+  step('blank start')
+  await launch()
+  await sees('Bienvenue dans Blocus')
+  await shot('01-accueil')
+  await click('Commencer avec un planning vide')
+  await sees('Général')
+
+  step('a course, a sheet and a picture')
+  await click('Cours', 'document.querySelector("#views")')
+  await click('+ Ajouter un cours')
+  await fill('[data-key="edit-code"]', 'TEST101')
+  await click('Terminé')
+  await goTo('#/academy/TEST101/ajouter', 'À la main')
+  await click('+ Une notion')
+  await sees('Modifier la notion')
+  await fill('[data-key="sheet-title"]', 'Notion du téléphone')
+  await fill('.picture-field textarea', 'Une phrase.')
+  await page.evaluate(`(async () => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 3200, height: 1800 })
+    const context = canvas.getContext('2d')
+    context.fillStyle = '#fff'; context.fillRect(0, 0, 3200, 1800)
+    context.strokeStyle = '#a3392a'; context.lineWidth = 24; context.strokeRect(300, 300, 2600, 1200)
+    const files = new DataTransfer()
+    files.items.add(new File([await new Promise(done => canvas.toBlob(done))], 'IMG (1).png', { type: 'image/png' }))
+    const input = document.querySelector('.picture-field input[type=file]')
+    input.files = files.files
+    input.dispatchEvent(new Event('change')) })()`)
+  await until(() => page.evaluate('document.querySelector("dialog img")?.naturalWidth === 2400'), 'the picture was not prepared')
+  await page.evaluate('document.querySelector("dialog input").value = "Un rectangle"; true')
+  await shot('02-ajout-image')
+  await click('Ajouter', 'document.querySelector("dialog")')
+  await until(() => page.evaluate('document.querySelector(".picture-field textarea").value === "Une phrase.\\n\\n![Un rectangle](Images/IMG 1.png)"'), 'the picture is not in the text')
+
+  step('the keyboard')
+  // A real touch: only that brings the keyboard up.
+  await page.evaluate('document.activeElement.blur(); document.querySelector(\'[data-key="sheet-title"]\').scrollIntoView({ block: "center" }); true')
+  await wait(500)
+  const spot = await page.evaluate('(() => { const box = document.querySelector(\'[data-key="sheet-title"]\').getBoundingClientRect(); return { x: (box.x + box.width / 2) / innerWidth, y: box.y + box.height / 2, scale: devicePixelRatio, tall: innerHeight } })()')
+  const [wide, high] = shell('wm', 'size').match(/(\d+)x(\d+)/).slice(1).map(Number)
+  shell('input', 'tap', String(Math.round(spot.x * wide)), String(Math.round(spot.y * spot.scale + Math.max(0, high - spot.tall * spot.scale) / 2)))
+  await until(() => page.evaluate('document.documentElement.classList.contains("keyboard")'), 'the page did not make room for the keyboard')
+  await shot('03-clavier')
+  assert.ok(await page.evaluate('(() => { const box = document.activeElement.getBoundingClientRect(); return box.top >= 0 && box.bottom <= visualViewport.height })()'), 'the keyboard covers the field')
+  back()
+  await until(() => page.evaluate('!document.documentElement.classList.contains("keyboard")'), 'the menu did not come back')
+
+  step('closed at once, nothing is lost')
+  // Typed on the phone, then straight to the home screen: the usual delayed save has no time to run.
+  shell('input keyevent KEYCODE_MOVE_END; input text Garde; input keyevent KEYCODE_HOME')
+  const left = Date.now()
+  // Without coming back to the app: it must save by itself, in the background.
+  await until(() => shell('cat', `/data/data/${id}/files/blocus/blocus.json`).includes('Notion du téléphoneGarde'), 'the app left the screen without saving', 10)
+  console.log(`  saved ${Date.now() - left} ms after leaving`)
+  kill()
+  await launch()
+  await goTo('#/cours/TEST101', 'TEST101')
+  await click('Fiches · ')
+  await sees('Notion du téléphoneGarde')
+  await click('Commencer')
+  await until(() => page.evaluate('document.querySelector("figure img")?.naturalWidth === 2400'), 'the picture is not shown after a restart')
+  await sees('Un rectangle')
+  await shot('04-fiche')
+  assert.match(files(), /TEST101\/Images\/IMG 1\.png/)
+
+  step('picture in full, and the back button')
+  await page.evaluate('document.querySelector("figure a").click(); true')
+  await sees('Fermer')
+  await shot('05-image')
+  back()
+  await until(() => page.evaluate('!document.querySelector("dialog")'), 'back did not close the picture')
+  const before = await page.evaluate('location.hash')
+  back()
+  await until(async () => await page.evaluate('location.hash') !== before, 'back did not go back')
+
+  step('the export of a computer')
+  await click('Réglages', 'document.querySelector("#views")')
+  await give('#import-file', 'blocus-2026-12-22.json', desktopExport())
+  await sees('Remplacer tes données ?')
+  await click('Remplacer', 'document.querySelector("dialog")')
+  await sees('Prochain examen : ESSAI1')
+  await saved()
+  await shot('06-aujourdhui')
+  await goTo('#/academy/ESSAI1/notion/arbre', 'Un arbre à cinq sommets')
+  await until(() => page.evaluate('document.querySelector("figure img")?.naturalWidth > 0'), 'the imported picture is not shown')
+  await sees('Compris')
+  await shot('07-import')
+  assert.match(files(), /\.blocus-sauvegardes\/blocus-/)
+
+  step('a PDF of the course, at the cited page')
+  await goTo('#/cours/ESSAI1', 'Ajouter un fichier')
+  await give('.section-head input[type=file]', 'arbres.pdf', slides())
+  await until(() => /ESSAI1\/Chapitre 1\/arbres\.pdf/.test(files()), 'the file did not go where the sheet cites it')
+  await shot('08-cours')
+  await goTo('#/academy/ESSAI1/notion/arbre', 'Dans le cours')
+  await page.evaluate('document.querySelector(".sources a").click(); true')
+  await until(() => page.evaluate('Boolean(document.querySelector(\'.viewer .page[data-page="2"][data-drawn]\'))'), 'page 2 is not drawn')
+  await sees('2 / 3')
+  await shot('09-pdf')
+  back()
+
+  step('the AI without a key: the share sheet')
+  await click('Expliquer avec l’IA')
+  await sees('Envoyer à mon IA')
+  assert.equal(await page.evaluate('document.querySelector("dialog input[type=checkbox]").checked'), true, 'the course file is not offered')
+  await shot('10-ia-sans-cle')
+  await click('Envoyer à mon IA')
+  await until(() => /ChooserActivity|intentresolver/i.test(onTop()), 'the share sheet did not open')
+  await wait(4000)
+  await shot('11-partage')
+  back()
+  await until(() => onTop().includes(id), 'Blocus did not come back')
+  back()
+
+  step('the camera')
+  await click('Modifier')
+  await sees('Prendre une photo')
+  await click('Prendre une photo')
+  await until(() => /camera/i.test(onTop()), 'the camera did not open')
+  await wait(4000)
+  await shot('12-camera')
+  shell('am', 'force-stop', onTop().match(/([\w.]+)\/[\w.]+/)?.[1] ?? 'none')
+  await launch()
+
+  step('a key the real service refuses')
+  const key = `sk-ant-essai-${'0'.repeat(32)}`
+  await goTo('#/reglages', 'Intelligence artificielle')
+  assert.ok(!(await text()).includes('ne peut pas être lue'), 'no key yet, but an error about it')
+  await fill('input[type="password"]', key)
+  await click('Enregistrer la clé')
+  await sees('Clé enregistrée sur ce téléphone.')
+  await page.evaluate('document.querySelector(\'input[type="password"]\') === null && document.querySelectorAll("h2")[1].scrollIntoView(); true')
+  await shot('13-cle')
+  await goTo('#/academy/ESSAI1/notion/arbre', 'Expliquer avec l’IA')
+  // The emulator's network, not the app, may fail for a moment.
+  for (let attempt = 1; ; attempt++) {
+    await click('Expliquer avec l’IA')
+    const answer = await until(() => page.evaluate('document.querySelector(".ai-msg.error")?.textContent ?? ""'), 'no answer about the key', 40)
+    if (answer.includes('Clé API refusée')) break
+    console.log(`  attempt ${attempt}: ${answer}`)
+    if (attempt === 4) throw new Error('the service never answered')
+    await page.evaluate('document.querySelector(\'[aria-label="Fermer la réponse"]\').click(); true')
+    await wait(5000)
+  }
+  await shot('14-cle-refusee')
+
+  step('an answer in the page, from a stand-in')
+  await new Promise(done => fake.listen(8443, done))
+  kill()
+  shell(`echo '_ --ignore-certificate-errors --host-resolver-rules="MAP api.anthropic.com:443 10.0.2.2:8443"' > /data/local/tmp/webview-command-line; chmod 644 /data/local/tmp/webview-command-line`)
+  await launch()
+  await goTo('#/academy/ESSAI1/notion/arbre', 'Expliquer avec l’IA')
+  await click('Expliquer avec l’IA')
+  await sees('Un arbre de')
+  assert.ok(await page.evaluate('Boolean(document.querySelector(".ai-msg.pending"))'), 'the answer did not come piece by piece')
+  await until(() => page.evaluate('Boolean(document.querySelector(".ai-msg.answer:not(.pending) a.cite"))'), 'the answer has no link to the page')
+  await page.evaluate('document.querySelector(".ai-panel").scrollIntoView(); true')
+  await shot('15-reponse')
+  assert.equal(asked.length, 1)
+  assert.equal(asked[0].headers['x-api-key'], key, 'the key was not kept over a restart')
+  assert.equal(asked[0].body.model, 'claude-sonnet-5-6')
+  assert.ok(!('tools' in asked[0].body))
+  assert.match(asked[0].body.messages[0].content, /<cours fichier="Chapitre 1\/arbres\.pdf">[\s\S]*\[page 2\][\s\S]*6 sommets/, 'the slides\' text did not go along')
+
+  step('the key is nowhere in clear')
+  assert.equal(spawnSync('adb', ['shell', `grep -rl ${key} /data/data/${id} /sdcard/Android/data/${id} 2>/dev/null`], { encoding: 'utf8' }).stdout.trim(), '', 'the key is written in clear')
+  assert.ok(!adb('logcat', '-d').includes(key), 'the key is in the log')
+  await goTo('#/reglages', 'Supprimer la clé')
+  await click('Supprimer la clé')
+  await sees('Enregistrer la clé')
+
+  step('export')
+  await click('Exporter')
+  await until(() => /ChooserActivity|intentresolver/i.test(onTop()), 'the export was not shared')
+  await wait(3000)
+  const [exported] = shell('ls', `/data/data/${id}/cache/partage`).trim().split('\n')
+  const content = JSON.parse(shell('cat', `/data/data/${id}/cache/partage/${exported}`))
+  assert.ok(content.images.ESSAI1['schemas/arbre.svg'] && content.data.courses[0].academyState.arbre.status === 'compris', 'the export is incomplete')
+  await shot('16-export')
+  back()
+
+  step('dark, lying down, big text')
+  shell('cmd', 'uimode', 'night', 'yes')
+  await until(() => page.evaluate('matchMedia("(prefers-color-scheme: dark)").matches'), 'the page did not turn dark')
+  await goTo('#/academy/ESSAI1/notion/arbre', 'Arbre')
+  await page.evaluate('scrollTo(0, 0); true')
+  await shot('17-sombre')
+  await goTo('#/calendrier', 'Lun.')
+  await shot('18-calendrier')
+  shell('settings', 'put', 'system', 'accelerometer_rotation', '0')
+  shell('settings', 'put', 'system', 'user_rotation', '1')
+  await wait(1500)
+  await shot('19-paysage')
+  shell('settings', 'put', 'system', 'user_rotation', '0')
+  assert.ok(await page.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'the page is wider than the screen')
+  console.log('Android test OK')
+} catch (error) {
+  await shot('echec').catch(() => {})
+  console.error(await text().catch(() => ''))
+  console.error(shell('logcat', '-d', '-t', '150'))
+  throw error
+} finally {
+  fake.close()
+  fake.closeAllConnections()
+}
+process.exit(0)
