@@ -87,6 +87,58 @@ try {
   const figures = await until(() => evaluate(`(() => { const all = [...document.querySelectorAll('figure')].map(item => [item.querySelector('img')?.naturalWidth ?? null, item.innerText.trim()]); return all.length && all.every(([width]) => width !== 0) && all })()`), 10)
   assert.deepEqual(figures, [[40, 'Légende X[1]'], [null, 'Absente'], [null, 'Dehors']])
 
+  // A picture added from the sheet's form: the file lands in the course's folder, the text gets a paragraph of its own at
+  // the cursor, and it is still there after a reload. A second one with the same name replaces nothing.
+  await api('PUT', '/api/donnees', { ...await api('GET', '/api/donnees'), courses: [{ ...course, code: 'TEST102', academy: { concepts: [{ id: 'ajout', title: 'Fiche à illustrer', summary: 'Avant.Après.' }], exercises: [] } }] },
+    { 'x-blocus-rev': String((await api('GET', '/api/donnees')).rev) })
+  await app.reload('TEST102')
+  await evaluate(`location.hash = '#/academy/TEST102/notion/ajout'; new Promise(done => setTimeout(done, 500))`)
+  const click = label => evaluate(`[...document.querySelectorAll('button')].find(button => button.textContent === ${JSON.stringify(label)}).click(); true`)
+  await click('Modifier')
+  const summary = `document.querySelector('.picture-field textarea')`
+  const add = async (color, caption, position) => {
+    await evaluate(`(async () => {
+      const canvas = document.createElement('canvas')
+      Object.assign(canvas, { width: 3000, height: 300 })
+      const context = canvas.getContext('2d')
+      context.fillStyle = '${color}'
+      context.fillRect(0, 0, 3000, 300)
+      const files = new DataTransfer()
+      files.items.add(new File([await new Promise(done => canvas.toBlob(done))], 'Schéma (1).png', { type: 'image/png' }))
+      ${summary}.focus()
+      ${summary}.setSelectionRange(${position}, ${position})
+      const input = document.querySelector('.picture-field input[type=file]')
+      input.files = files.files
+      input.dispatchEvent(new Event('change'))
+    })()`)
+    assert.ok(await until(() => evaluate(`Boolean(document.querySelector('dialog img')?.naturalWidth)`), 10), `the chosen picture is not shown: ${await evaluate('document.querySelector("dialog")?.innerText')}`)
+    await cdp('Input.insertText', { text: caption })
+    await press('Enter')
+    assert.ok(await until(() => evaluate(`!document.querySelector('dialog') && ${summary}.value.includes(${JSON.stringify(caption)})`), 10), 'the picture did not reach the text')
+  }
+  await add('red', 'Le schéma', 6)
+  assert.equal(await evaluate(`${summary}.value`), 'Avant.\n\n![Le schéma](Images/Schéma 1.png)\n\nAprès.')
+  await add('blue', 'Le second', 0)
+  await evaluate(`(() => { const files = new DataTransfer(); files.items.add(new File(['pas une image'], 'faux.png', { type: 'image/png' })); ${summary}.dispatchEvent(new DragEvent('drop', { dataTransfer: files, bubbles: true, cancelable: true })) })()`)
+  assert.ok(await until(async () => (await evaluate(`document.querySelector('dialog')?.innerText`))?.includes('ne peut pas être lue'), 10), 'a file that is no picture was accepted')
+  await evaluate(`document.querySelector('dialog').close(); true`)
+  await click('Terminé')
+  await until(async () => (await evaluate(`document.querySelector('#save-state').textContent`)) === 'Enregistré', 10)
+  await app.reload('Fiche à illustrer')
+  const added = await until(() => evaluate(`(() => { const all = [...document.querySelectorAll('figure')].map(item => [item.querySelector('img')?.naturalWidth, item.innerText.trim()]); return all.length === 2 && all.every(([width]) => width) && all })()`), 10)
+  assert.deepEqual(added, [[2400, 'Le second'], [2400, 'Le schéma']], 'the pictures added are not shown after a reload')
+  assert.ok(existsSync(join(folder, 'TEST102', 'Images', 'Schéma 1.png')) && existsSync(join(folder, 'TEST102', 'Images', 'Schéma 1-2.png')))
+
+  // The full export carries the pictures; imported where they are missing, they come back. « Partager mon programme » has none.
+  const exported = await evaluate(`(async () => { let saved; saveFile = (name, type, content) => { saved = content }; await exportAll(); const all = saved; shareProgram(); return [all, saved] })()`)
+  assert.ok(exported[0].includes('"images"') && !exported[1].includes('Images/'), 'pictures must be in the export and not in the shared programme')
+  rmSync(join(folder, 'TEST102', 'Images'), { recursive: true })
+  await evaluate(`(() => { const files = new DataTransfer(); files.items.add(new File([${JSON.stringify(exported[0])}], 'export.json')); const input = document.querySelector('#import-file'); input.files = files.files; input.dispatchEvent(new Event('change')) })()`)
+  assert.ok(await until(() => evaluate(`Boolean(document.querySelector('dialog .danger'))`), 10), 'the import did not ask first')
+  await evaluate(`document.querySelector('dialog .danger').click(); true`)
+  assert.ok(await until(() => existsSync(join(folder, 'TEST102', 'Images', 'Schéma 1-2.png')), 10), 'the import did not bring the pictures back')
+  await until(async () => (await evaluate(`document.querySelector('#save-state').textContent`)) === 'Enregistré', 10)
+
   // The login browser starts and answers (in CI, where one is installed): the platform does not exist, so the login fails.
   if (process.env.CI) {
     const answer = await app.request('POST', '/api/mes-cours', { url: 'https://moodle.invalid' })

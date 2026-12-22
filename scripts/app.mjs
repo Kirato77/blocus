@@ -38,9 +38,9 @@ export async function startApp(command, env, args = []) {
     const evaluate = async expression => (await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true }))?.result?.value
     const token = await until(() => evaluate('window.token'))
     assert.match(token ?? '', /^[0-9a-f]{32}$/, 'the page carries no session token')
-    const request = (method, path, body) => fetch(base + path, { method, headers: { 'x-blocus': token, 'content-type': 'application/json' }, body: body && JSON.stringify(body) })
-    const api = async (method, path, body) => {
-      const response = await request(method, path, body)
+    const request = (method, path, body, headers = {}) => fetch(base + path, { method, headers: { 'x-blocus': token, 'content-type': 'application/json', ...headers }, body: body && JSON.stringify(body) })
+    const api = async (method, path, body, headers) => {
+      const response = await request(method, path, body, headers)
       const text = await response.text()
       assert.ok(response.ok, `${method} ${path}: ${response.status} ${text}`)
       return text ? JSON.parse(text) : null

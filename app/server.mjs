@@ -40,6 +40,9 @@ const contentTypes = { '.pdf': 'application/pdf', '.png': 'image/png', '.jpg': '
   '.py': 'text/plain; charset=utf-8', '.csv': 'text/plain; charset=utf-8', '.tex': 'text/plain; charset=utf-8', '.ipynb': 'text/plain; charset=utf-8',
   '.json': 'text/plain; charset=utf-8', '.c': 'text/plain; charset=utf-8', '.java': 'text/plain; charset=utf-8', '.sql': 'text/plain; charset=utf-8' }
 const signatures = { '.pdf': '%PDF-', '.zip': 'PK' }
+// What a sheet can show, recognised by its content too: the name alone proves nothing.
+const pictureTypes = { '.png': /^\x89PNG\r\n\x1a\n/, '.jpg': /^\xff\xd8\xff/, '.jpeg': /^\xff\xd8\xff/, '.gif': /^GIF8[79]a/, '.svg': /<svg[\s>]/i }
+const pictureLimit = 12e6
 
 class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status }
@@ -145,6 +148,26 @@ async function writeData(root, data, header, replacing = false) {
   const rev = (stored?.rev ?? 0) + 1
   await writeJson(join(root, 'blocus.json'), { ...data, rev })
   return rev
+}
+
+// Writes a picture in the course's folder and returns the path it got: never over another file, and the same picture only once.
+export async function savePicture(folder, path, content) {
+  const wanted = writeTarget(folder, path)
+  const type = extname(wanted)
+  if (!pictureTypes[type.toLowerCase()]?.test(content.subarray(0, type.toLowerCase() === '.svg' ? 65536 : 16).toString('latin1'))) {
+    throw new HttpError(415, 'Image refusée : il faut un fichier PNG, JPEG, GIF ou SVG.')
+  }
+  const same = file => readFile(file).then(existing => existing.equals(content), () => false)
+  // An imported sheet may point to a hidden folder, whose name writeTarget changes.
+  if (await same(readTarget(folder, path))) return path
+  // Parentheses would end the picture's path in a sheet's text.
+  const base = join(folder, wanted.slice(folder.length + 1, -type.length).replace(/[()[\]]/g, '_'))
+  await mkdir(dirname(wanted), { recursive: true })
+  for (let n = 1; ; n++) {
+    const target = `${base}${n > 1 ? `-${n}` : ''}${type}`
+    const written = await writeFile(target, content, { flag: 'wx' }).then(() => true, error => { if (error.code !== 'EEXIST') throw error })
+    if (written || await same(target)) return target.slice(folder.length + 1).split(sep).join('/')
+  }
 }
 
 async function listFiles(folder, prefix = '') {
@@ -567,7 +590,7 @@ const moodleCourses = async () => {
 
 // ---------- HTTP server ----------
 
-async function readBody(request, limit = 20e6) {
+async function readBytes(request, limit) {
   const chunks = []
   let size = 0
   for await (const chunk of request) {
@@ -575,8 +598,13 @@ async function readBody(request, limit = 20e6) {
     if (size > limit) throw new HttpError(413, 'Requête trop grosse')
     chunks.push(chunk)
   }
+  return Buffer.concat(chunks)
+}
+
+async function readBody(request, limit = 20e6) {
+  const content = await readBytes(request, limit)
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    return JSON.parse(content.toString('utf8'))
   } catch {
     throw new HttpError(400, 'JSON invalide')
   }
@@ -623,6 +651,11 @@ const routes = {
   'GET /api/fichiers': async (request, url) => {
     const root = await requireRoot()
     return listFiles(courseFolder(root, url.searchParams.get('code') ?? ''))
+  },
+  // The body is the picture itself.
+  'POST /api/image': async (request, url) => {
+    const folder = courseFolder(await requireRoot(), url.searchParams.get('code') ?? '')
+    return { path: await savePicture(folder, url.searchParams.get('path') ?? '', await readBytes(request, pictureLimit)) }
   },
   'POST /api/telecharger': async request => {
     const { code, path } = await readBody(request)
@@ -960,6 +993,19 @@ if (isMain && process.argv[2] === '--test') {
   await assert.rejects(writeData(saves, { title: 'x' }, '4'), /abîmé/)
   assert.equal(await readFile(join(saves, 'blocus.json'), 'utf8'), '{"rev":', 'a damaged file must stay as it is')
   await rm(saves, { recursive: true, force: true })
+  const pictures = await mkdtemp(join(tmpdir(), 'blocus-images (1)-'))
+  const png = Buffer.from('\x89PNG\r\n\x1a\n un', 'latin1')
+  const other = Buffer.from('\x89PNG\r\n\x1a\n deux', 'latin1')
+  assert.equal(await savePicture(pictures, 'Images/a.png', png), 'Images/a.png')
+  assert.equal(await savePicture(pictures, 'Images/a.png', png), 'Images/a.png', 'the same picture is kept once')
+  assert.equal(await savePicture(pictures, 'Images/a.png', other), 'Images/a-2.png', 'another picture must not replace it')
+  assert.deepEqual(await readFile(join(pictures, 'Images', 'a.png')), png)
+  assert.equal(await savePicture(pictures, '.schemas/IMG (1)[x].svg', Buffer.from('<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"/>')), 'schemas/IMG _1__x_.svg')
+  await assert.rejects(savePicture(pictures, 'a.png', Buffer.from('<html>')), /refusée/)
+  await assert.rejects(savePicture(pictures, 'a.pdf', Buffer.from('%PDF-')), /refusée/)
+  await assert.rejects(savePicture(pictures, 'a.html', png), /refusé/)
+  await assert.rejects(savePicture(pictures, '../../a.png', png), /Chemin refusé/)
+  await rm(pictures, { recursive: true, force: true })
   const claudeState = {}
   assert.deepEqual(aiTools.claude.read({ type: 'stream_event', event: { delta: { type: 'text_delta', text: 'Bon' } } }, claudeState), { text: 'Bon' })
   assert.equal(aiTools.claude.read({ type: 'assistant', message: { content: [{ type: 'text', text: 'Bon' }] } }, claudeState), null)

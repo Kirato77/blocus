@@ -165,9 +165,10 @@
     .row > input[type="text"], .row > input[type="url"] { flex: 1 1 160px; }
     .row > .narrow { flex: 0 1 140px; }
     .field-label { display: grid; gap: 4px; font-size: .85rem; color: var(--muted); }
-    .field-label > input, .field-label > textarea, .field-label > select { color: var(--ink); font-size: .95rem; }
+    .field-label > input, .field-label textarea, .field-label > select { color: var(--ink); font-size: .95rem; }
     input[type="url"], input[type="time"], input[type="number"] { background: var(--surface); border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px; min-width: 0; }
     textarea.small { min-height: 70px; }
+    .picture-field { display: grid; gap: 4px; }
     .hue { width: 160px; accent-color: var(--c); }
     .swatch { display: inline-block; width: 18px; height: 18px; border-radius: 50%; background: var(--c); vertical-align: middle; }
     .card-list { display: grid; gap: 8px; }
@@ -1202,11 +1203,12 @@
         h('section', { class: 'panel stack' },
           h('h2', {}, 'Mes données'),
           h('div', { class: 'actions' },
-            h('button', { type: 'button', class: 'btn', onclick: () => saveFile(`blocus-${today()}.json`, 'application/json', JSON.stringify({ app: 'blocus', version: 2, data }, null, 1)) }, 'Exporter'),
+            h('button', { type: 'button', class: 'btn', onclick: exportAll }, 'Exporter'),
             h('button', { type: 'button', class: 'btn', onclick: () => document.querySelector('#import-file').click() }, 'Importer'),
             h('button', { type: 'button', class: 'btn', onclick: () => saveFile('blocus.ics', 'text/calendar', calendarFile()) }, 'Ajouter à mon agenda (.ics)'),
             h('button', { type: 'button', class: 'btn', onclick: shareProgram }, 'Partager mon programme')),
-          h('p', { class: 'muted small' }, '« Partager mon programme » crée un fichier avec tes cours, liens et fichiers, sans tes notes, ta progression ni tes fiches Academy (elles se partagent avec « Exporter les fiches »). Tes amis l’importent pour démarrer.')),
+          h('p', { class: 'muted small' }, '« Exporter » met tout dans un fichier, images des fiches comprises, pour le retrouver sur un autre appareil. Les autres fichiers du cours (PDF…) n’y sont pas.'),
+          h('p', { class: 'muted small' }, '« Partager mon programme » crée un fichier avec tes cours, tes liens et la liste de tes fichiers, sans tes notes, ta progression, tes images ni tes fiches Academy (elles se partagent avec « Exporter les fiches »). Tes amis l’importent pour démarrer.')),
         h('section', { class: 'panel stack' },
           h('h2', { class: 'danger' }, 'Tout recommencer'),
           h('p', { class: 'muted small' }, 'Efface tous les cours, tâches et notes de Blocus. Les fichiers téléchargés restent sur ton disque.'),
@@ -1319,6 +1321,19 @@
               ui.course = data.courses.at(-1)?.code
             })
           } }, 'Ajouter la sélection'))))
+    }
+
+    async function exportAll() {
+      const images = {}
+      let missing = 0
+      for (const course of data.courses) {
+        const packed = await packPictures(course)
+        missing += packed.missing
+        if (Object.keys(packed.pictures).length) images[course.code] = packed.pictures
+      }
+      // Beside `data`: older versions read `data` and ignore the rest.
+      saveFile(`blocus-${today()}.json`, 'application/json', JSON.stringify({ app: 'blocus', version: 2, data, images }, null, 1))
+      if (missing) notify(pictureNotice(missing))
     }
 
     function shareProgram() {
@@ -1609,15 +1624,20 @@
       event.target.value = ''
       if (!file) return
       try {
-        const imported = fromImport(JSON.parse(await file.text()))
+        const content = JSON.parse(await file.text())
+        const imported = fromImport(content)
         if (!imported) throw new Error()
         if (data && !await ask({ title: 'Remplacer tes données ?', text: 'Tes cours, tâches, notes et fiches actuels sont remplacés par ceux du fichier. Une copie reste dans .blocus-sauvegardes.', ok: 'Remplacer', danger: true })) return
+        let failed = 0
+        for (const course of imported.courses) failed += await unpackPictures(course.code, course.academy, content.images?.[course.code])
+        for (const code of Object.keys(localFiles)) delete localFiles[code]
         data = imported
         replacing = true
         ui.view = 'today'
         save()
         await flush()
         render()
+        if (failed) notify(pictureNotice(failed))
       } catch {
         statusLine.textContent = 'Ce fichier n’est pas un export Blocus.'
       }
@@ -1880,6 +1900,10 @@
       }
     }
 
+    const readAcademy = incoming => normalizeAcademy({
+      concepts: list(incoming?.concepts).map(item => ({ ...item, id: String(item?.id ?? '') })),
+      exercises: list(incoming?.exercises).map(item => ({ ...item, id: String(item?.id ?? '') })),
+    })
     // Untrusted input (an AI answer, a friend's file): give every item a fresh id that cannot clash.
     function adoptAcademy(course, incoming) {
       const used = new Set([...course.academy.concepts, ...course.academy.exercises].map(item => item.id))
@@ -1893,10 +1917,7 @@
         if (!renamed.has(item.id)) renamed.set(item.id, id)
         return id
       }
-      const academy = normalizeAcademy({
-        concepts: list(incoming?.concepts).map(item => ({ ...item, id: String(item?.id ?? '') })),
-        exercises: list(incoming?.exercises).map(item => ({ ...item, id: String(item?.id ?? '') })),
-      })
+      const academy = readAcademy(incoming)
       for (const item of academy.concepts) item.id = fresh(item)
       for (const item of academy.exercises) {
         item.id = fresh(item)
@@ -1912,7 +1933,7 @@
       const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/)?.[1]
       const raw = fenced ?? text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)
       const value = JSON.parse(raw)
-      const academy = value?.app === 'blocus-academy' ? value.academy : value
+      const academy = value?.app === 'blocus-academy' ? { ...value.academy, images: value.images } : value
       if (!Array.isArray(academy?.concepts) && !Array.isArray(academy?.exercises)) throw new Error('Pas de fiches dans ce texte.')
       return academy
     }
@@ -1927,6 +1948,7 @@
     const listItem = /^(\s*)([-•]|\d+[.)]) (.*)$/
     const pictureLine = /^!\[(.*)\]\(([^()]+\.(?:svg|png|jpe?g|gif))\)$/i
     const fileHref = (course, path, page) => `/api/fichier?code=${encodeURIComponent(course.code)}&path=${encodeURIComponent(path)}&t=${token}${page ? `#page=${page}` : ''}`
+    const pictureType = /\.(svg|png|jpe?g|gif)$/i
     // Without a course (an AI answer) or a server, and when the file is missing, only the caption is left.
     function picture(course, caption, path) {
       const image = course && token && h('a', { href: fileHref(course, path), target: '_blank', title: 'Ouvrir en grand' },
@@ -1943,6 +1965,161 @@
         return [first > 0 && h('p', { class: 'rich' }, inline(lines.slice(0, first).join('\n'))), listOf(lines.slice(first))]
       })
     }
+    // Runs every sheet text that can hold a picture through `change`.
+    function eachText(academy, change) {
+      for (const concept of academy.concepts) {
+        for (const [key] of conceptFields) concept[key] = change(concept[key])
+        for (const question of concept.questions) { question.q = change(question.q); question.a = change(question.a) }
+      }
+      for (const exercise of academy.exercises) {
+        exercise.statement = change(exercise.statement)
+        for (const step of exercise.steps) step.text = change(step.text)
+      }
+    }
+    // Same paragraphs as rich(): `change` receives the path of each picture and returns the one to write.
+    const mapPictures = (academy, change) => eachText(academy, text => text.split(/(\n\s*\n)/).map(block => {
+      const path = block.trim().match(pictureLine)?.[2]
+      return path ? block.replace(`](${path})`, () => `](${change(path)})`) : block
+    }).join(''))
+
+    // The pictures shown by a course's sheets, as { path: base64 }, for an export.
+    async function packPictures(course) {
+      const paths = new Set()
+      const pictures = {}
+      if (token) mapPictures(course.academy, path => { paths.add(path); return path })
+      let missing = 0
+      for (const path of paths) {
+        const file = await fetch(fileHref(course, path)).then(response => response.ok ? response.blob() : null, () => null)
+        if (file && file.size <= pictureLimit) pictures[path] = await base64(file)
+        else missing++
+      }
+      return { pictures, missing }
+    }
+    const base64 = blob => new Promise((done, fail) => {
+      const reader = new FileReader()
+      reader.onload = () => done(reader.result.slice(reader.result.indexOf(',') + 1))
+      reader.onerror = () => fail(reader.error)
+      reader.readAsDataURL(blob)
+    })
+    // The pictures of an import, untrusted: only those its sheets show, each checked again when it is written.
+    // One that lands under another name (a different file already has its name) is followed in the sheets. Returns how many failed.
+    async function unpackPictures(code, academy, pictures) {
+      const wanted = new Set()
+      mapPictures(academy, path => { wanted.add(path); return path })
+      const moved = new Map()
+      let failed = 0
+      for (const path of token && pictures && typeof pictures === 'object' ? wanted : []) {
+        if (!Object.hasOwn(pictures, path)) continue
+        try {
+          const content = pictures[path]
+          if (typeof content !== 'string' || content.length > pictureLimit * 4 / 3 + 4) throw new Error('Image trop grosse')
+          moved.set(path, await sendPicture(code, path, new Blob([Uint8Array.from(atob(content), letter => letter.charCodeAt(0))])))
+        } catch { failed++ }
+      }
+      mapPictures(academy, path => moved.get(path) ?? path)
+      return failed
+    }
+    const pictureNotice = count => `${plural(count, 'image')} ${count > 1 ? 'manquent' : 'manque'} : fichier absent, trop gros ou refusé.`
+
+    // ---------- Adding pictures ----------
+
+    // Same limit as the server.
+    const pictureLimit = 12e6
+    // Large enough to read a photographed page of notes.
+    const pictureSide = 2400
+    async function sendPicture(code, path, content) {
+      const response = await fetch(`/api/image?${new URLSearchParams({ code, path })}`, { method: 'POST', headers: { 'x-blocus': token }, body: content })
+      if (!response.ok) throw new Error(await response.text() || `Erreur ${response.status}`)
+      return (await response.json()).path
+    }
+
+    // Redraws a picture: bounded size, a format sheets accept, and no metadata (a photo carries the place it was taken).
+    // Drawings stay PNG, photos become JPEG; an SVG or a GIF, which a canvas would flatten, stays as it is.
+    async function preparePicture(file) {
+      const image = new Image()
+      const url = URL.createObjectURL(file)
+      try {
+        // Not decode(), which waits for a frame: a window hidden behind another draws none.
+        await new Promise((done, fail) => { image.onload = done; image.onerror = fail; image.src = url })
+        const kind = file.type || `image/${file.name.split('.').pop().toLowerCase()}`
+        const kept = { 'image/svg+xml': 'svg', 'image/svg': 'svg', 'image/gif': 'gif' }[kind]
+        if (kept) return { content: file, type: kept }
+        const scale = Math.min(1, pictureSide / Math.max(image.naturalWidth, image.naturalHeight))
+        const canvas = h('canvas', { width: Math.max(1, Math.round(image.naturalWidth * scale)), height: Math.max(1, Math.round(image.naturalHeight * scale)) })
+        const context = canvas.getContext('2d')
+        context.imageSmoothingQuality = 'high'
+        const draw = () => context.drawImage(image, 0, 0, canvas.width, canvas.height)
+        const encode = (type, quality) => new Promise(done => canvas.toBlob(done, type, quality))
+        const photo = /jpe?g|hei[cf]/.test(kind)
+        if (!photo) {
+          draw()
+          const drawing = await encode('image/png')
+          // A PNG stays one; a photo saved as webp would be ten times heavier that way.
+          if (drawing && drawing.size <= (kind === 'image/png' ? pictureLimit : 2e6)) return { content: drawing, type: 'png' }
+        }
+        // JPEG has no transparency, and pictures are shown on white.
+        context.fillStyle = '#fff'
+        context.fillRect(0, 0, canvas.width, canvas.height)
+        draw()
+        const content = await encode('image/jpeg', 0.85)
+        if (!content) throw new Error('Image vide')
+        return { content, type: 'jpg' }
+      } catch {
+        throw new Error(`« ${file.name || 'Cette image'} » ne peut pas être lue. Enregistre-la en JPEG ou en PNG, puis réessaie.`)
+      } finally {
+        URL.revokeObjectURL(url)
+      }
+    }
+
+    // Puts pictures at the cursor of `field`, each in a paragraph of its own.
+    async function addPictures(course, field, files) {
+      for (const file of files) {
+        try {
+          const { content, type } = await preparePicture(file)
+          if (content.size > pictureLimit) throw new Error(`« ${file.name} » est trop lourde (${sizeLabel(pictureLimit)} au plus).`)
+          const preview = URL.createObjectURL(content)
+          const caption = h('input', { type: 'text', autofocus: true, 'aria-label': 'Légende', placeholder: 'Légende (facultative)', style: 'width: 100%; padding: 8px 10px' })
+          const answer = await modal([h('h2', {}, 'Ajouter une image'), h('figure', { class: 'rich' }, h('img', { src: preview, alt: '', style: 'max-height: 40vh' })), caption, dialogButtons('Annuler', 'Ajouter')])
+          URL.revokeObjectURL(preview)
+          if (answer !== 'ok') continue
+          const name = file.name.replace(/\.[^.]*$/, '').replace(/[^\p{L}\p{N}_-]+/gu, ' ').trim().slice(0, 60).trim() || 'image'
+          const path = await sendPicture(course.code, `Images/${name}.${type}`, content)
+          const before = field.value.slice(0, field.selectionStart).trimEnd()
+          const after = field.value.slice(field.selectionEnd).replace(/^\s*\n|^ +/, '')
+          const line = `${before && '\n\n'}![${caption.value.trim()}](${path})`
+          field.value = `${before}${line}${after && '\n\n'}${after}`
+          field.setSelectionRange(before.length + line.length, before.length + line.length)
+          field.dispatchEvent(new Event('input'))
+          delete localFiles[course.code]
+          // The page may have been drawn again meanwhile.
+          if (field.isConnected) field.focus()
+          else render()
+        } catch (error) {
+          await inform('Image non ajoutée', error.message)
+        }
+      }
+    }
+
+    // A sheet's text field with its picture button; pictures can also be pasted or dropped on it.
+    function pictureField(course, field) {
+      if (!token) return field
+      const take = (event, source) => {
+        const files = [...source?.files ?? []].filter(file => file.type.startsWith('image/') || pictureType.test(file.name))
+        // Text copied from a document often comes with a picture of itself.
+        if (!files.length || source.getData('text/plain')) return
+        event.preventDefault()
+        addPictures(course, field, files)
+      }
+      field.addEventListener('paste', event => take(event, event.clipboardData))
+      field.addEventListener('dragover', event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault() })
+      field.addEventListener('drop', event => take(event, event.dataTransfer))
+      const pick = (label, props) => {
+        const input = h('input', { type: 'file', accept: 'image/*', hidden: true, ...props, onchange: () => { const files = [...input.files]; input.value = ''; addPictures(course, field, files) } })
+        return [h('button', { type: 'button', class: 'link-btn small', onclick: () => input.click() }, label), input]
+      }
+      return h('div', { class: 'picture-field' }, field, h('div', { class: 'row', style: 'gap: 4px 16px' }, pick('Ajouter une image', { multiple: true })))
+    }
+
     // Deeper indentation opens a nested list; an indented line that is not an item continues the item it belongs to.
     function listOf(lines) {
       // A proof continued across steps starts at its own line number (e.g. 10.).
@@ -2598,21 +2775,27 @@
 
     // ---------- Creating, importing, editing ----------
 
-    function exportAcademy(course) {
-      saveFile(`fiches-${course.code}.json`, 'application/json', JSON.stringify({ app: 'blocus-academy', version: 1, code: course.code, title: course.title, academy: course.academy }, null, 1))
+    async function exportAcademy(course) {
+      const { pictures, missing } = await packPictures(course)
+      saveFile(`fiches-${course.code}.json`, 'application/json', JSON.stringify({ app: 'blocus-academy', version: 1, code: course.code, title: course.title, academy: course.academy, images: pictures }, null, 1))
+      if (missing) notify(pictureNotice(missing))
     }
 
     function renderCreate(course) {
       const pasted = h('textarea', { placeholder: 'Colle ici la réponse de l’IA (le bloc JSON), ou le contenu d’un fichier de fiches.', 'aria-label': 'Réponse de l’IA', 'data-key': 'academy-paste' })
       const result = h('p', { class: 'small', role: 'status' })
-      const add = text => {
+      const add = async text => {
         try {
-          const count = adoptAcademy(course, parseAcademy(text))
+          const found = parseAcademy(text)
+          const sheets = readAcademy(found)
+          const failed = await unpackPictures(course.code, sheets, found.images)
+          const count = adoptAcademy(course, sheets)
           if (!count) throw new Error('Aucune fiche valable dans ce texte.')
           save()
           ui.academyItem = null
           render()
           toast(`${plural(count, 'fiche ajoutée', 'fiches ajoutées')}.`)
+          if (failed) notify(pictureNotice(failed))
         } catch (error) {
           result.className = 'small danger'
           result.textContent = error instanceof SyntaxError ? 'Ce n’est pas du JSON valable : vérifie que tu as copié tout le bloc.' : error.message
@@ -2717,8 +2900,8 @@
       if (!item) return renderAcademyHome(course)
       const text = (key, label, props = {}) => h('label', { class: 'field-label' }, label,
         h('input', { type: 'text', value: item[key] ?? '', oninput: event => { item[key] = event.target.value; save() }, ...props }))
-      const area = (target, key, label, placeholder) => h('label', { class: 'field-label' }, label,
-        h('textarea', { class: 'small', value: target[key] ?? '', placeholder, oninput: event => { target[key] = event.target.value; save() } }))
+      const area = (target, key, label, placeholder) => h('div', { class: 'field-label' }, h('span', { 'aria-hidden': 'true' }, label),
+        pictureField(course, h('textarea', { class: 'small', value: target[key] ?? '', placeholder, 'aria-label': label, oninput: event => { target[key] = event.target.value; save() } })))
       const rows = (entries, make, blank, addLabel) => h('div', { class: 'grid-form' },
         entries.map((entry, index) => h('div', { class: 'row' }, make(entry, index),
           h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retirer', onclick: () => update(() => entries.splice(index, 1)) }, '×'))),
@@ -2730,7 +2913,7 @@
           h('button', { type: 'button', class: 'btn primary', onclick: () => go(kind, item.id) }, 'Terminé')),
         h('datalist', { id: 'academy-chapters' }, chaptersOf(course).map(chapter => h('option', { value: chapter }))),
         h('datalist', { id: 'academy-files' }, paths.map(path => h('option', { value: path }))),
-        h('p', { class: 'muted small' }, 'Mise en forme : une ligne vide sépare les paragraphes, « - » fait une liste, **gras**, `formule`. Une image du dossier du cours, sur sa propre ligne : ![légende](Schémas/exemple.png).'),
+        h('p', { class: 'muted small' }, 'Mise en forme : une ligne vide sépare les paragraphes, « - » fait une liste, **gras**, `formule`. Une image : « Ajouter une image » sous le texte, ou colle-la, ou glisse-la dedans. Elle se range dans le dossier du cours et s’écrit sur sa propre ligne : ![légende](Images/exemple.png).'),
         h('div', { class: 'grid-form' },
           text('chapter', 'Chapitre', { list: 'academy-chapters', placeholder: 'Chapitre 2 · Arithmétique' }),
           text('title', 'Titre', { 'data-key': 'sheet-title' }),
@@ -2744,7 +2927,7 @@
             h('h3', {}, 'Étapes de la correction'),
             rows(item.steps, step => h('div', { class: 'grid-form', style: 'flex: 1' },
               h('input', { type: 'text', value: step.title, placeholder: 'Titre de l’étape (facultatif)', 'aria-label': 'Titre de l’étape', oninput: event => { step.title = event.target.value; save() } }),
-              h('textarea', { class: 'small', value: step.text, placeholder: 'Ce qu’on fait et pourquoi.', 'aria-label': 'Texte de l’étape', oninput: event => { step.text = event.target.value; save() } })),
+              pictureField(course, h('textarea', { class: 'small', value: step.text, placeholder: 'Ce qu’on fait et pourquoi.', 'aria-label': 'Texte de l’étape', oninput: event => { step.text = event.target.value; save() } }))),
             () => ({ title: '', text: '' }), '+ Ajouter une étape'),
             h('h3', {}, 'Notions utilisées'),
             h('div', { class: 'check-list' }, course.academy.concepts.map(concept => h('label', {},
@@ -2756,7 +2939,7 @@
           h('h3', {}, 'Questions de rappel'),
           rows(item.questions, question => h('div', { class: 'grid-form', style: 'flex: 1' },
             h('input', { type: 'text', value: question.q, placeholder: 'Question', 'aria-label': 'Question', oninput: event => { question.q = event.target.value; save() } }),
-            h('textarea', { class: 'small', value: question.a, placeholder: 'Réponse', 'aria-label': 'Réponse', oninput: event => { question.a = event.target.value; save() } })),
+            pictureField(course, h('textarea', { class: 'small', value: question.a, placeholder: 'Réponse', 'aria-label': 'Réponse', oninput: event => { question.a = event.target.value; save() } }))),
           () => ({ q: '', a: '' }), '+ Ajouter une question')),
         h('div', { class: 'stack', style: 'gap: 8px' },
           h('h3', {}, 'Dans le cours'),
