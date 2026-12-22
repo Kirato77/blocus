@@ -3,13 +3,13 @@
 [![CI](https://github.com/Kirato77/blocus/actions/workflows/ci.yml/badge.svg)](https://github.com/Kirato77/blocus/actions/workflows/ci.yml)
 [![Licence MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 
-Planificateur de blocus qui tourne sur ton PC, même hors ligne. Il réunit :
+Planificateur de blocus qui tourne sur ton PC et sur ton téléphone, même hors ligne. Il réunit :
 - tes examens et ce qu'il faut voir chaque jour ;
 - des fiches de révision avec quiz ;
 - les fichiers de tes cours Moodle, rangés au même endroit ;
 - une IA qui s'appuie sur tes slides.
 
-Tes données restent sur ton ordinateur, dans un dossier que tu choisis. Il n'y a ni compte ni serveur en ligne.
+Tes données restent sur ton appareil : sur un ordinateur, dans un dossier que tu choisis. Il n'y a ni compte ni serveur en ligne.
 
 *English summary at the end.*
 
@@ -22,6 +22,10 @@ Prends la dernière version dans [Releases](https://github.com/Kirato77/blocus/r
 | Windows 10 et 11 (64 bits) | `blocus-windows-x64-setup.exe` |
 | macOS 13 et plus récent (Apple Silicon et Intel) | `blocus-macos-universal.dmg` |
 | Linux 64 bits (Ubuntu, Debian, Fedora, Arch…) | `blocus-linux-x64.AppImage` |
+| Android 8 et plus récent | `blocus-android.apk` (voir [Téléphone](#téléphone)) |
+| iPhone et iPad, iOS 17.5 et plus récent | `blocus-ios.ipa` (voir [Téléphone](#téléphone)) |
+
+Les deux fichiers pour téléphone arrivent un peu après les autres sur une nouvelle version, et peuvent y manquer.
 
 ### Windows
 
@@ -90,8 +94,67 @@ Tes données ne sont jamais touchées par une mise à jour.
 - **Calendrier** des examens, échéances et tâches, avec un export vers ton agenda (.ics).
 - **Cours** : dates, consignes, liens, notes, tâches et fichiers du cours. Un PDF s'ouvre dans une fenêtre de Blocus ; un Word, un PowerPoint ou un zip, dans le programme habituel de ton PC.
 - **Fiches de révision** (onglet Academy) : l'essentiel, une intuition, l'énoncé exact, un exemple, les pièges et des questions de rappel. Tu as aussi des quiz, des révisions espacées, et des démonstrations et exercices à dévoiler étape par étape.
-  - Une fiche peut contenir des images du dossier du cours : écris `![légende](Schémas/exemple.png)` sur sa propre ligne.
+  - Une fiche peut contenir des images : voir [Images dans les fiches](#images-dans-les-fiches).
 - **Partage** : « Partager mon programme » donne à tes amis tes cours et tes liens, sans tes notes ni ta progression.
+
+### Images dans les fiches
+
+Ouvre une fiche, clique sur « Modifier », place le curseur là où tu veux l'image, puis :
+- clique sur « Ajouter une image » sous le texte ;
+- ou colle une image copiée (Ctrl+V, ⌘V sur Mac), ou glisse un fichier dans le texte ;
+- sur un téléphone, tu peux aussi « Prendre une photo ».
+
+Tape une légende si tu veux, puis « Ajouter ». L'image se range dans le dossier du cours, sous `Images`, sans jamais remplacer un fichier. Elle s'écrit dans le texte sur sa propre ligne, `![légende](Images/exemple.png)` : tu peux la déplacer ou l'effacer comme du texte.
+
+- Formats : JPEG, PNG, GIF et SVG, et ce que ton appareil sait lire d'autre (WebP, HEIC sur iPhone et Mac), converti au passage.
+- Une photo est réduite à 2400 pixels et perd ses informations cachées, dont l'endroit où elle a été prise. Un GIF ou un SVG est gardé tel quel.
+- « Exporter » et « Exporter les fiches » emportent les images de tes fiches. « Partager mon programme » ne les contient jamais.
+
+## Téléphone
+
+La même app que sur l'ordinateur, sur Android et iPhone. Elle démarre vide.
+
+### Android
+
+1. Télécharge `blocus-android.apk` sur ton téléphone, puis ouvre-le.
+2. Android demande d'autoriser ton navigateur (ou ton gestionnaire de fichiers) à « installer des applications inconnues » : accepte, puis reviens en arrière. Tu peux retirer cette autorisation ensuite.
+3. Play Protect peut proposer d'analyser l'app ou prévenir qu'il ne la connaît pas : elle ne passe pas par le Play Store.
+
+Pour une nouvelle version, installe le nouvel APK par-dessus l'ancien : tes données restent. Si Android refuse (« conflit avec un package »), n'efface pas l'ancienne app avant d'avoir exporté tes données.
+
+### iPhone et iPad
+
+Apple n'autorise pas l'installation directe. `blocus-ios.ipa` n'est pas signé : il faut un outil comme [SideStore](https://sidestore.io) ou [AltStore](https://altstore.io), qui le signe avec ton propre identifiant Apple.
+
+- Avec un identifiant gratuit, l'app cesse de s'ouvrir après 7 jours : l'outil doit la renouveler avant (il le fait tout seul s'il est bien installé). Tes données restent, tant que tu ne supprimes pas l'app.
+- Avec un identifiant gratuit, trois apps installées de cette façon au plus.
+- L'app peut aussi se lancer dans LiveContainer. La clé API peut alors être refusée par le trousseau : Blocus te le dit, et tout le reste fonctionne.
+
+### De l'ordinateur au téléphone, et retour
+
+**Le téléphone et l'ordinateur ne se synchronisent pas.** Pour passer de l'un à l'autre :
+1. sur le premier, Réglages → Exporter ;
+2. envoie-toi le fichier (Drive, e-mail, câble…) ;
+3. sur le second, Réglages → Importer. Fiches, progression, tâches, notes et images des fiches arrivent, et **remplacent** ce qu'il y avait.
+
+Les PDF et les autres fichiers du cours ne sont pas dans l'export. Un ordinateur en 0.4.0 ou 0.5.0 lit aussi ce fichier, mais sans les images.
+
+### Ce qui change sur un téléphone
+
+- **Moodle** : la recherche, le téléchargement automatique et l'import de tes cours se font sur un ordinateur. Sur le téléphone, télécharge un fichier avec ton navigateur, puis ajoute-le au cours avec « Ajouter un fichier ». S'il porte le nom d'un fichier cité par tes fiches, les liens vers ses pages marchent.
+- **Fichiers** : les PDF (à la page citée), images et textes s'ouvrent dans Blocus ; un Word, un PowerPoint ou un son, dans une autre app.
+- **Exports et agenda** passent par le menu de partage du téléphone.
+- **Sauvegardes** : une par heure d'utilisation, comme sur l'ordinateur. Tu les retrouves dans Réglages → Sur ce téléphone.
+- **Désinstaller l'app efface tes données** : exporte-les avant.
+- **Mises à jour** : l'app ne vérifie pas s'il existe une nouvelle version. Regarde de temps en temps la page Releases.
+
+### IA sur un téléphone
+
+- **Sans rien configurer** : chaque bouton IA prépare la question, avec le texte de la fiche et les fichiers du cours concernés, et l'envoie à ton app Claude, ChatGPT ou autre par le menu de partage. Elle répond avec le compte que tu as déjà. La question est aussi copiée, au cas où l'app s'ouvrirait sans elle.
+- **Avec ta propre clé API Claude (facultatif)** : les réponses arrivent dans Blocus, avec le texte de tes slides et les pages citées. Réglages → Intelligence artificielle.
+  - **C'est payant, à part de tout abonnement** : un abonnement Claude ou ChatGPT ne paie pas l'API. Elle se facture à l'usage, sur un compte [platform.claude.com](https://platform.claude.com) avec du crédit prépayé. Fin 2026, un million de tokens coûte 2 $ en entrée et 10 $ en sortie avec Sonnet, 4 $ et 20 $ avec Opus ([tarifs](https://platform.claude.com/docs/en/about-claude/pricing)) : quelques centimes par question, davantage pour écrire des fiches. Mets-toi une limite de dépense.
+  - La clé est gardée par le trousseau iOS ou l'Android Keystore. Si ce stockage ne marche pas, Blocus refuse la clé au lieu de la ranger ailleurs. Un bouton la supprime.
+  - Les slides scannées ou manuscrites n'ont pas de texte à lire : envoie plutôt le fichier à ton app d'IA.
 
 ## Moodle
 
@@ -128,8 +191,9 @@ Une IA peut se tromper : vérifie ses réponses dans tes cours.
 - **Les réglages de l'app** sont dans `~/.config/blocus-app` (Linux), `%APPDATA%\blocus-app` (Windows) ou `~/Library/Application Support/blocus-app` (macOS).
 - **Connexions sortantes**, et rien d'autre :
   - les plateformes et les sites de cours que tu ajoutes, quand tu cherches ou télécharges des fichiers ;
-  - l'IA, quand tu cliques sur un bouton IA ;
-  - GitHub, pour les mises à jour. Blocus n'y envoie rien qui t'identifie, pas même un identifiant d'installation. GitHub voit seulement ton adresse IP, comme pour n'importe quel téléchargement.
+  - l'IA, quand tu cliques sur un bouton IA (sur un téléphone avec ta clé API : `api.anthropic.com`, et rien d'autre) ;
+  - GitHub, pour les mises à jour (sur un ordinateur seulement). Blocus n'y envoie rien qui t'identifie, pas même un identifiant d'installation. GitHub voit seulement ton adresse IP, comme pour n'importe quel téléchargement.
+- **Sur un téléphone**, tout est dans l'espace privé de l'app. L'app ne demande aucune autorisation d'accès à tes photos ni à tes fichiers : tu choisis chaque image toi-même. Sur iPhone, elle demande l'appareil photo la première fois que tu prends une photo.
 - **Fiches Academy** : celles faites à partir de slides réservées aux inscrits ne sont jamais incluses dans « Partager mon programme ». Elles ne partent qu'avec « Exporter les fiches », si tu le choisis.
 
 ## Sécurité
@@ -166,12 +230,21 @@ npm run dist     # construit le fichier de ton système dans dist/ (le .dmg dema
 npm run smoke -- dist/blocus-linux-x64.AppImage   # la lance comme un nouvel utilisateur
 ```
 
+Les apps pour téléphone sont dans `mobile/` : la même page (`app/index.html`), avec un adaptateur (`mobile/src/blocus.js`) qui répond aux requêtes `/api/*` à la place du serveur, dans [Capacitor](https://capacitorjs.com). Il faut Node.js 24, et Android Studio ou Xcode.
+
+```sh
+cd mobile && npm ci
+npm test
+npm run sync     # copie la page dans mobile/android et mobile/ios, à ouvrir dans Android Studio ou Xcode
+```
+
 Chaque changement passe par GitHub Actions, sous Ubuntu 24.04, Windows et macOS (Apple Silicon et Intel) : construction, installation et lancement de chaque fichier, puis mise à jour vers une version plus récente (`scripts/update-test.mjs` ; sous macOS, l'annonce de cette version).
 
 Pour publier, monte la version dans `package.json` : une fois sur `main`, la release se fait seule (`.github/workflows/release.yml`).
 1. Les mêmes tests passent, puis les fichiers et leurs listes de mise à jour signées sont publiés, sans être proposés aux copies installées.
 2. Les fichiers Windows et Linux de la release précédente se mettent à jour vers la nouvelle depuis GitHub.
 3. La nouvelle version devient la dernière en date, et les copies installées la reçoivent.
+4. Ensuite seulement, `.github/workflows/mobile.yml` construit et teste les apps pour téléphone (émulateur Android, simulateur iOS), puis les ajoute à la release. Un échec ici ne bloque jamais les ordinateurs. L'APK n'est publié que signé par la clé permanente du projet (secrets `BLOCUS_ANDROID_KEYSTORE` et `BLOCUS_ANDROID_KEYSTORE_PASSWORD`).
 
 Les contributions sont bienvenues : ouvre une issue pour en discuter, ou une pull request. La CI doit passer.
 
@@ -188,11 +261,12 @@ Blocus est distribué sous la [licence MIT](LICENSE) : tu peux l'utiliser, le co
 L'app livre aussi des composants tiers, chacun sous sa propre licence, avec leurs textes inclus dans les fichiers distribués :
 - [Electron](https://www.electronjs.org) (MIT, `LICENSE.electron.txt`) ;
 - Chromium (licences BSD et autres, `LICENSES.chromium.html`) ;
-- [electron-updater](https://github.com/electron-userland/electron-builder) et ses dépendances (MIT, ISC et BSD, dans l'archive de l'app).
+- [electron-updater](https://github.com/electron-userland/electron-builder) et ses dépendances (MIT, ISC et BSD, dans l'archive de l'app) ;
+- sur téléphone, [Capacitor](https://capacitorjs.com) (MIT) et [PDF.js](https://mozilla.github.io/pdf.js/) (Apache 2.0).
 
 ## English
 
-Blocus is an offline exam-season planner for students, built as a desktop app for Windows, macOS and Linux. It covers:
+Blocus is an offline exam-season planner for students, built as a desktop app for Windows, macOS and Linux, with Android and iOS apps. It covers:
 - an exam calendar and a daily study plan;
 - revision sheets with quizzes and spaced review;
 - Moodle course file downloads with your own login;
@@ -201,6 +275,8 @@ Blocus is an offline exam-season planner for students, built as a desktop app fo
 The interface is in French. Download the Windows installer, the macOS disk image (Apple Silicon and Intel) or the Linux AppImage from [Releases](https://github.com/Kirato77/blocus/releases/latest). Your data stays in a folder on your computer.
 
 The macOS app is not notarized by Apple: open it once, then allow it with "Open Anyway" in System Settings → Privacy & Security. On macOS, Blocus tells you when a new version is out, and you install it yourself.
+
+On a phone, install `blocus-android.apk` (allow your browser to install unknown apps) or sideload the unsigned `blocus-ios.ipa` with your own Apple ID (SideStore, AltStore; a free Apple ID must renew it every 7 days). The phone and the computer do not sync: move your planner with an export and an import, pictures included. AI questions go to the Claude or ChatGPT app you already have, or are answered in the app with your own Claude API key, billed separately from any subscription.
 
 On Windows and Linux, installed copies (0.3.0 and later) update themselves from this repository's releases. Every update list is signed with an ed25519 key, and the app checks the signature, then the SHA-512 of the file before installing. Report vulnerabilities privately through GitHub Security Advisories.
 
