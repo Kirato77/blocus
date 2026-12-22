@@ -1,5 +1,5 @@
 // Blocus desktop app: the local server (server.mjs) behind a window of its own.
-import { app, BrowserWindow, dialog, Menu, nativeTheme, screen, shell } from 'electron'
+import { app, BrowserWindow, dialog, Menu, nativeTheme, screen, session, shell } from 'electron'
 import { readFile, writeFile } from 'node:fs/promises'
 import { delimiter, join } from 'node:path'
 
@@ -33,6 +33,10 @@ else {
 }
 
 async function start() {
+  // No spellchecker: on Linux it downloads its dictionaries from Google as soon as it starts, and Blocus only goes
+  // online when asked. Done first, before the download begins.
+  session.defaultSession.setSpellCheckerEnabled(false)
+  session.defaultSession.setSpellCheckerLanguages([])
   const server = await import('./server.mjs')
   const icon = join(import.meta.dirname, 'icon.png')
   const local = url => url.startsWith(server.pageUrl)
@@ -50,7 +54,16 @@ async function start() {
   app.on('will-quit', () => server.stopAI())
 
   // Hidden (Alt shows it) but keeps the usual shortcuts: copy and paste, zoom, reload, Ctrl+W to close a PDF window.
-  Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' }]))
+  // Spelled out because role menus are labelled in English.
+  const editItems = [{ role: 'undo', label: 'Annuler' }, { role: 'redo', label: 'Rétablir' }, { type: 'separator' },
+    { role: 'cut', label: 'Couper' }, { role: 'copy', label: 'Copier' }, { role: 'paste', label: 'Coller' }, { type: 'separator' },
+    { role: 'selectAll', label: 'Tout sélectionner' }]
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    { label: 'Édition', submenu: editItems },
+    { label: 'Affichage', submenu: [{ role: 'reload', label: 'Actualiser' }, { type: 'separator' }, { role: 'resetZoom', label: 'Taille réelle' },
+      { role: 'zoomIn', label: 'Zoom avant' }, { role: 'zoomOut', label: 'Zoom arrière' }, { type: 'separator' }, { role: 'togglefullscreen', label: 'Plein écran' }] },
+    { label: 'Fenêtre', submenu: [{ role: 'minimize', label: 'Réduire' }, { role: 'close', label: 'Fermer' }] },
+  ]))
 
   if (!await server.listen()) {
     dialog.showErrorBox('Blocus ne peut pas démarrer', await server.blocusRunning()
@@ -64,7 +77,7 @@ async function start() {
     }
     server.desktop.quit = () => app.quit()
 
-    const secure = { sandbox: true, contextIsolation: true, nodeIntegration: false }
+    const secure = { sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false }
     // A PDF, picture or text file opens in a window of the app (at the cited page); Word, PowerPoint, zip… in the
     // program the system uses for them.
     const openCourseFile = url => {
@@ -90,6 +103,14 @@ async function start() {
         if (local(url)) return
         event.preventDefault()
         if (web(url)) shell.openExternal(url)
+      })
+      // Right click: cut, copy and paste in fields, copy on selected text (Electron has no menu of its own).
+      contents.on('context-menu', (_, params) => {
+        const { canUndo, canRedo, canCut, canCopy, canPaste, canSelectAll } = params.editFlags
+        const enabled = { undo: canUndo, redo: canRedo, cut: canCut, copy: canCopy, paste: canPaste, selectAll: canSelectAll }
+        const items = params.isEditable ? editItems.map(item => item.role ? { ...item, enabled: enabled[item.role] } : item)
+          : params.selectionText.trim() ? [{ role: 'copy', label: 'Copier' }] : []
+        if (items.length) Menu.buildFromTemplate(items).popup({ window: BrowserWindow.fromWebContents(contents) })
       })
     })
 
