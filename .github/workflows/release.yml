@@ -1,23 +1,55 @@
 name: Release
 
-# A tag v* builds and tests both files through the CI workflow, then publishes them with their checksums and the signed
-# update lists (latest.yml, latest-linux.yml) that installed copies read. The signing key is the BLOCUS_SIGNING_KEY secret.
+# A push to main whose package.json carries a version newer than the latest release publishes it; any other does nothing.
+#   1. The CI workflow builds and tests every file.
+#   2. The files go out with their checksums and the signed update lists (latest.yml, latest-linux.yml, latest-mac.yml).
+#      The signing key is the BLOCUS_SIGNING_KEY secret. The release is not « latest » yet: installed copies do not see it.
+#   3. The files of the release students have today update themselves to it, from GitHub, with the real key.
+#   4. It becomes « latest », and so reaches every installed copy. Should that fail, the previous one takes the place back.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
 
 permissions:
   contents: read
 
+concurrency:
+  group: release
+
 jobs:
+  check:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      previous: ${{ steps.version.outputs.previous }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(jq -r .version package.json)"
+          tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')"
+          previous="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          if grep -qxF "$tag" <<< "$tags"; then echo "$tag is already released."; exit 0; fi
+          if [ "$(printf '%s\n' "$tag" "$previous" | sort -V | tail -1)" != "$tag" ]; then echo "$tag is older than $previous."; exit 0; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: check
+    if: needs.check.outputs.tag
     uses: ./.github/workflows/ci.yml
 
   publish:
-    needs: build
+    needs: [check, build]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    env:
+      TAG: ${{ needs.check.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,24 +64,23 @@ jobs:
       - name: Sign the update lists
         env:
           BLOCUS_SIGNING_KEY: ${{ secrets.BLOCUS_SIGNING_KEY }}
-          TAG: ${{ github.ref_name }}
         run: |
-          # The lists carry the version from package.json: a tag that says otherwise would make copies update forever.
-          test "$TAG" = "v$(node -p 'require("./package.json").version')"
           mkdir files
-          mv artifacts/windows/blocus-windows-x64-setup.exe artifacts/windows/latest.yml artifacts/linux/blocus-linux-x64.AppImage artifacts/linux/latest-linux.yml files/
-          node scripts/sign-update.mjs files/latest.yml files/latest-linux.yml
-      - name: Publish the release
+          mv artifacts/windows/blocus-windows-x64-setup.exe artifacts/windows/latest.yml \
+            artifacts/macos/blocus-macos-universal.dmg artifacts/macos/latest-mac.yml \
+            artifacts/linux/blocus-linux-x64.AppImage artifacts/linux/latest-linux.yml files/
+          node scripts/sign-update.mjs files/latest.yml files/latest-mac.yml files/latest-linux.yml
+      - name: Publish the release, not as latest
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
         run: |
-          sums="$(cd files && sha256sum blocus-windows-x64-setup.exe blocus-linux-x64.AppImage)"
+          sums="$(cd files && sha256sum blocus-windows-x64-setup.exe blocus-macos-universal.dmg blocus-linux-x64.AppImage)"
           cat > notes.md <<NOTES
-          - **Windows 11** : \`blocus-windows-x64-setup.exe\` (s'installe pour toi seul, sans droits administrateur)
+          - **Windows 10 et 11** : \`blocus-windows-x64-setup.exe\` (s'installe pour toi seul, sans droits administrateur)
+          - **macOS 13 et plus récent** (Apple Silicon et Intel) : \`blocus-macos-universal.dmg\` (macOS bloque la première ouverture : voir [comment l'autoriser](https://github.com/$GITHUB_REPOSITORY#macos))
           - **Linux** (Ubuntu, Debian, Fedora, Arch…) : \`blocus-linux-x64.AppImage\` (un seul fichier, rien à installer)
 
-          Une copie installée (0.3.0 ou plus récente) se met à jour toute seule : elle télécharge la nouvelle version, vérifie sa signature et l'installe quand tu fermes Blocus.
+          Sous Windows et Linux, une copie installée (0.3.0 ou plus récente) se met à jour toute seule : elle télécharge la nouvelle version, vérifie sa signature et l'installe quand tu fermes Blocus. Sous macOS, Blocus te prévient et tu installes la nouvelle version toi-même.
 
           Installation, premier lancement, Moodle et IA : voir le [README](https://github.com/$GITHUB_REPOSITORY#readme).
 
@@ -59,4 +90,83 @@ jobs:
           $sums
           \`\`\`
           NOTES
-          gh release create "$TAG" files/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "Blocus $TAG" --notes-file notes.md
+          gh release create "$TAG" files/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false --title "Blocus $TAG" --notes-file notes.md
+
+  update:
+    needs: [check, publish]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            file: blocus-linux-x64.AppImage
+          - os: windows-latest
+            file: blocus-windows-x64-setup.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      FILE: ${{ matrix.file }}
+      PREVIOUS: https://github.com/${{ github.repository }}/releases/download/${{ needs.check.outputs.previous }}
+      NEXT: https://github.com/${{ github.repository }}/releases/download/${{ needs.check.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --omit=dev
+      - run: curl -fsSLO --retry 3 "$PREVIOUS/$FILE"
+      - name: The published AppImage updates itself
+        if: runner.os == 'Linux'
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          sudo apt-get update -qq && sudo apt-get install -y -qq fuse3 xvfb
+          chmod +x "$FILE"
+          xvfb-run -a node scripts/update-test.mjs "$FILE" "$NEXT"
+      - name: The published Windows app updates itself
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Start-Process -Wait -FilePath ".\$env:FILE" -ArgumentList '/S'
+          Get-Process Blocus -ErrorAction SilentlyContinue | Stop-Process -Force
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter Blocus.exe | Select-Object -First 1
+          node scripts/update-test.mjs $exe.FullName $env:NEXT
+
+  latest:
+    needs: [check, update]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.check.outputs.tag }}
+      PREVIOUS: ${{ needs.check.outputs.previous }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --omit=dev
+      - run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          sudo apt-get update -qq && sudo apt-get install -y -qq fuse3 xvfb
+          curl -fsSL --retry 3 -o blocus-linux-x64.AppImage "https://github.com/$GITHUB_REPOSITORY/releases/download/$PREVIOUS/blocus-linux-x64.AppImage"
+          chmod +x blocus-linux-x64.AppImage
+      - run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --latest
+      - name: A copy left to itself finds the new version
+        run: |
+          # The « latest » address can take a moment to follow.
+          for _ in $(seq 30); do
+            curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/latest-linux.yml" | grep -qxF "version: ${TAG#v}" && break
+            sleep 10
+          done
+          xvfb-run -a node scripts/update-test.mjs blocus-linux-x64.AppImage latest
+      - name: Put the previous release back
+        if: failure()
+        run: gh release edit "$PREVIOUS" --repo "$GITHUB_REPOSITORY" --latest

@@ -51,22 +51,31 @@ async function start() {
   const web = url => /^https?:\/\//i.test(url)
   let window = null
   let closing = false
-
-  app.on('second-instance', () => {
-    if (!window) return
+  let asking = false
+  const showWindow = () => {
+    if (!window || window.isDestroyed()) return
     if (window.isMinimized()) window.restore()
     window.focus()
-  })
+  }
+
+  app.on('second-instance', showWindow)
+  // macOS: a click on the Dock icon.
+  app.on('activate', showWindow)
   app.on('window-all-closed', () => app.quit())
   // An AI answer still running when the app closes must not leave claude or codex behind.
   app.on('will-quit', () => server.stopAI())
 
-  // Hidden (Alt shows it) but keeps the usual shortcuts: copy and paste, zoom, reload, Ctrl+W to close a PDF window.
+  // Hidden on Windows and Linux (Alt shows it) but keeps the usual shortcuts: copy and paste, zoom, reload, Ctrl+W to
+  // close a PDF window.
   // Spelled out because role menus are labelled in English.
   const editItems = [{ role: 'undo', label: 'Annuler' }, { role: 'redo', label: 'Rétablir' }, { type: 'separator' },
     { role: 'cut', label: 'Couper' }, { role: 'copy', label: 'Copier' }, { role: 'paste', label: 'Coller' }, { type: 'separator' },
     { role: 'selectAll', label: 'Tout sélectionner' }]
   Menu.setApplicationMenu(Menu.buildFromTemplate([
+    // macOS takes the first menu for the app itself.
+    ...(process.platform === 'darwin' ? [{ label: 'Blocus', submenu: [{ role: 'about', label: 'À propos de Blocus' }, { type: 'separator' },
+      { role: 'services', label: 'Services' }, { type: 'separator' }, { role: 'hide', label: 'Masquer Blocus' }, { role: 'hideOthers', label: 'Masquer les autres' },
+      { role: 'unhide', label: 'Tout afficher' }, { type: 'separator' }, { role: 'quit', label: 'Quitter Blocus' }] }] : []),
     { label: 'Édition', submenu: editItems },
     { label: 'Affichage', submenu: [{ role: 'reload', label: 'Actualiser' }, { type: 'separator' }, { role: 'resetZoom', label: 'Taille réelle' },
       { role: 'zoomIn', label: 'Zoom avant' }, { role: 'zoomOut', label: 'Zoom arrière' }, { type: 'separator' }, { role: 'togglefullscreen', label: 'Plein écran' }] },
@@ -80,10 +89,14 @@ async function start() {
     app.exit(1)
   } else {
     server.desktop.chooseFolder = async start => {
-      const { canceled, filePaths } = await dialog.showOpenDialog(window, { title: 'Choisis ton dossier Blocus', defaultPath: start, properties: ['openDirectory', 'createDirectory'] })
+      const { canceled, filePaths } = await dialog.showOpenDialog(window, { title: 'Choisis ton dossier Blocus', message: 'Choisis ton dossier Blocus', defaultPath: start, properties: ['openDirectory', 'createDirectory'] })
       return canceled ? '' : filePaths[0]
     }
     server.desktop.quit = () => app.quit()
+    // Any program or user of this computer can reach the local server: only this window gets the page and its token.
+    server.desktop.private = true
+    session.defaultSession.webRequest.onBeforeSendHeaders({ urls: [server.pageUrl] }, ({ requestHeaders }, done) =>
+      done({ requestHeaders: { ...requestHeaders, 'x-blocus': server.token } }))
 
     const secure = { sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false }
     // A PDF, picture or text file opens in a window of the app (at the cited page); Word, PowerPoint, zip… in the
@@ -124,7 +137,8 @@ async function start() {
 
     // Size and place from the last session, unless that spot is no longer on any screen.
     const stateFile = join(app.getPath('userData'), 'fenetre.json')
-    const last = JSON.parse(await readFile(stateFile, 'utf8').catch(() => '{}'))
+    // Written while the app closes: a file cut short must not keep Blocus from starting.
+    const last = await readFile(stateFile, 'utf8').then(JSON.parse).catch(() => null) ?? {}
     const onScreen = ({ x, y, width, height } = {}) => screen.getAllDisplays().some(({ workArea: area }) =>
       x < area.x + area.width && x + width > area.x && y < area.y + area.height && y + height > area.y)
     window = new BrowserWindow({
@@ -141,6 +155,8 @@ async function start() {
     window.on('close', async event => {
       if (closing) return
       event.preventDefault()
+      if (asking) return
+      asking = true
       const saved = await Promise.race([
         window.webContents.executeJavaScript('window.blocusBeforeQuit ? window.blocusBeforeQuit() : true').catch(() => true),
         new Promise(done => setTimeout(() => done(true), 15_000)),
@@ -151,12 +167,15 @@ async function start() {
           message: 'Tes derniers changements ne sont pas enregistrés.',
           detail: 'Blocus n’a pas pu les écrire dans ton dossier. Reste pour voir le message dans la page, ou quitte sans les enregistrer.',
         })
-        if (response === 0) return
+        if (response === 0) { asking = false; return }
       }
       await writeFile(stateFile, JSON.stringify({ bounds: window.getNormalBounds(), maximized: window.isMaximized() })).catch(() => {})
       closing = true
       window.close()
     })
+
+    // Course windows left open close too: without this one, Blocus could no longer be reached.
+    window.on('closed', () => app.quit())
 
     await window.loadURL(server.pageUrl)
     watchUpdates(window)
@@ -164,8 +183,9 @@ async function start() {
 }
 
 // Checks GitHub at start and every 6 hours. A new version, once its signature holds, downloads in the background and
-// installs when Blocus closes (never while Windows shuts down). BLOCUS_UPDATE_URL and BLOCUS_UPDATE_KEY point the tests at
-// their own release; BLOCUS_UPDATE_URL= (empty) turns updates off.
+// installs when Blocus closes (never while Windows shuts down). On macOS, updates only install into apps signed with an
+// Apple certificate, which Blocus does not have: the page says that a new version is out instead.
+// BLOCUS_UPDATE_URL and BLOCUS_UPDATE_KEY point the tests at their own release; BLOCUS_UPDATE_URL= (empty) turns updates off.
 function watchUpdates(window) {
   const feed = process.env.BLOCUS_UPDATE_URL
   if (!app.isPackaged || feed === '') return
@@ -180,12 +200,19 @@ function watchUpdates(window) {
   window.on('session-end', () => { autoUpdater.autoInstallOnAppQuit = false })
   const key = process.env.BLOCUS_UPDATE_KEY ?? releaseKey
   let downloaded = false
+  let announced = null
+  const announce = () => announced && window.webContents.executeJavaScript(`window.blocusUpdate(${JSON.stringify(announced)})`).catch(() => {})
+  window.webContents.on('did-finish-load', announce)
   const check = async () => {
     if (downloaded) return
     try {
       const result = await autoUpdater.checkForUpdates()
       if (!result?.isUpdateAvailable) return
       if (!signedBy(result.updateInfo, key)) throw new Error(`la version ${result.updateInfo.version} n’est pas signée par Blocus : ignorée`)
+      if (process.platform === 'darwin') {
+        if (announced !== result.updateInfo.version) { announced = result.updateInfo.version; announce() }
+        return
+      }
       await autoUpdater.downloadUpdate()
       downloaded = true
       new Notification({ title: `Blocus ${result.updateInfo.version} est prêt`, body: 'La mise à jour s’installera quand tu fermeras Blocus.', icon: join(import.meta.dirname, 'icon.png') }).show()

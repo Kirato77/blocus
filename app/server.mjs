@@ -5,7 +5,7 @@
 import { execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
-import { access, constants, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { access, constants, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { homedir, tmpdir } from 'node:os'
 import { basename, delimiter, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path'
@@ -23,14 +23,15 @@ const pageUrl = `http://${host}/`
 const token = randomBytes(16).toString('hex')
 // Its own folder (not « blocus »), so this app starts blank even next to an older copy of the planner.
 // The desktop app sets BLOCUS_CONFIG_DIR to its own folder, where the window keeps its storage too.
+const macSupport = join(homedir(), 'Library', 'Application Support')
 const configDir = process.env.BLOCUS_CONFIG_DIR ?? (process.platform === 'win32'
   ? join(process.env.APPDATA ?? homedir(), 'blocus-app')
-  : join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'blocus-app'))
+  : join(process.platform === 'darwin' ? macSupport : process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'blocus-app'))
 const configPath = join(configDir, 'config.json')
 // Logins to the platforms live in a browser profile of their own, never in the everyday browser.
 const loginProfile = process.platform === 'win32'
   ? join(process.env.LOCALAPPDATA ?? homedir(), 'blocus', 'navigateur')
-  : join(process.env.XDG_DATA_HOME ?? join(homedir(), '.local', 'share'), 'blocus', 'navigateur')
+  : join(process.platform === 'darwin' ? macSupport : process.env.XDG_DATA_HOME ?? join(homedir(), '.local', 'share'), 'blocus', 'navigateur')
 // Only document-like files are ever written: a platform page must not be able to drop an executable.
 const allowedExtensions = new Set(['.pdf', '.zip', '.ipynb', '.txt', '.md', '.py', '.csv', '.tex', '.json', '.svg', '.png', '.jpg',
   '.jpeg', '.gif', '.doc', '.docx', '.ppt', '.pptx', '.xls', '.xlsx', '.odt', '.odp', '.ods', '.mp3', '.mp4', '.c', '.java', '.sql'])
@@ -60,7 +61,8 @@ async function readJson(path, fallback) {
 
 async function writeJson(path, value) {
   await mkdir(dirname(path), { recursive: true })
-  await writeFile(path + '.tmp', JSON.stringify(value, null, 1))
+  // Flushed before it takes the old file's place: a power cut must not leave an empty blocus.json.
+  await writeFile(path + '.tmp', JSON.stringify(value, null, 1), { flush: true })
   await rename(path + '.tmp', path)
 }
 
@@ -88,7 +90,8 @@ export function readTarget(base, relativePath) {
   return path
 }
 
-let config = await readJson(configPath, {})
+// Damaged settings only cost choosing the folder again; they must not keep Blocus from starting.
+let config = await readJson(configPath, {}).catch(() => null) ?? {}
 const { version } = await readJson(fileURLToPath(new URL('../package.json', import.meta.url)), {})
 
 async function rootFolder() {
@@ -105,7 +108,11 @@ async function requireRoot() {
 const courseFolder = (root, code) => join(root, safeName(code))
 
 async function readData(root) {
-  const data = await readJson(join(root, 'blocus.json'), null)
+  const data = await readJson(join(root, 'blocus.json'), null).catch(error => {
+    if (error instanceof SyntaxError) throw new HttpError(500, 'blocus.json est abîmé et n’a pas été touché. Remplace-le par la copie la plus récente du dossier .blocus-sauvegardes, puis relance Blocus.')
+    if (['EPERM', 'EACCES'].includes(error.code)) throw new HttpError(500, `Ton système empêche Blocus de lire ${root}. Autorise-le dans les réglages de ton ordinateur, puis relance Blocus.`)
+    throw error
+  })
   return data && { ...data, rev: data.rev ?? 0 }
 }
 
@@ -117,23 +124,24 @@ export function revisionError(stored, header) {
   return null
 }
 
-// Hourly copies, the 30 newest kept: any bad save can be undone by hand.
-async function backup(root) {
+// Hourly copies, the 30 newest kept: any bad save can be undone by hand. `now`: everything is about to be replaced.
+async function backup(root, now) {
   const folder = join(root, '.blocus-sauvegardes')
   const names = (await readdir(folder).catch(() => [])).filter(name => /^blocus-.*\.json$/.test(name)).sort()
-  const stamp = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16).replace(':', '-')
+  const stamp = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 19).replaceAll(':', '-')
   const newest = names.at(-1)
-  if (newest && (await stat(join(folder, newest))).mtimeMs > Date.now() - 3600_000) return
+  if (!now && newest && (await stat(join(folder, newest))).mtimeMs > Date.now() - 3600_000) return
   await mkdir(folder, { recursive: true })
-  if (!await copyFile(join(root, 'blocus.json'), join(folder, `blocus-${stamp}.json`)).then(() => true, () => false)) return
+  // Not copyFile: on Windows and macOS the copy keeps the original's date, which made its age (above) wrong.
+  if (!await readFile(join(root, 'blocus.json')).then(content => writeFile(join(folder, `blocus-${stamp}.json`), content)).then(() => true, () => false)) return
   for (const name of [...names, `blocus-${stamp}.json`].slice(0, -30)) await rm(join(folder, name), { force: true })
 }
 
-async function writeData(root, data, header) {
+async function writeData(root, data, header, replacing = false) {
   const stored = await readData(root)
   const conflict = revisionError(stored, header)
   if (conflict) throw conflict
-  if (stored) await backup(root)
+  if (stored) await backup(root, replacing)
   const rev = (stored?.rev ?? 0) + 1
   await writeJson(join(root, 'blocus.json'), { ...data, rev })
   return rev
@@ -152,7 +160,8 @@ async function listFiles(folder, prefix = '') {
 }
 
 // Set by the desktop app (app/desktop.mjs): its native folder window, and how to quit.
-export const desktop = { chooseFolder: null, quit: () => process.exit(0) }
+// `private`: the page, which holds the session token, is only served to the app's own window (it sends the token first).
+export const desktop = { chooseFolder: null, quit: () => process.exit(0), private: false }
 export const stopAI = () => aiJob?.kill('SIGTERM')
 
 // ---------- Login browser ----------
@@ -208,7 +217,8 @@ function browserCommands() {
   ].filter(([base]) => base).map(([base, path]) => join(base, path))
   return {
     linux: ['google-chrome-stable', 'google-chrome', 'chromium', 'chromium-browser', 'brave-browser', 'brave', 'microsoft-edge-stable'],
-    darwin: ['Google Chrome', 'Chromium', 'Microsoft Edge', 'Brave Browser'].map(name => `/Applications/${name}.app/Contents/MacOS/${name}`),
+    darwin: ['/Applications', join(homedir(), 'Applications')].flatMap(folder =>
+      ['Google Chrome', 'Chromium', 'Microsoft Edge', 'Brave Browser'].map(name => `${folder}/${name}.app/Contents/MacOS/${name}`)),
     win32: windows,
   }[process.platform] ?? []
 }
@@ -257,7 +267,8 @@ async function platformTab(origin) {
   const { targetInfos } = await session.call('Target.getTargets')
   const target = targetInfos.find(info => info.type === 'page' && URL.canParse(info.url) && new URL(info.url).hostname === hostname)
   if (!target) {
-    if (!session.opened.has(hostname)) {
+    // On a Mac the browser keeps running once its windows are closed: with no page left, open one again.
+    if (!session.opened.has(hostname) || !targetInfos.some(info => info.type === 'page')) {
       session.opened.add(hostname)
       await session.call('Target.createTarget', { url: `${origin}/my/` })
     }
@@ -593,7 +604,7 @@ const routes = {
     const data = await readBody(request)
     if (!data || typeof data !== 'object' || !Array.isArray(data.courses)) throw new HttpError(400, 'Données invalides')
     // Limit: two saves landing in the same instant could both pass the check; one browser tab saves one at a time.
-    return { ok: true, rev: await writeData(await requireRoot(), data, request.headers['x-blocus-rev']) }
+    return { ok: true, rev: await writeData(await requireRoot(), data, request.headers['x-blocus-rev'], request.headers['x-blocus-remplace'] === '1') }
   },
   'POST /api/dossier': async request => {
     const { path } = await readBody(request)
@@ -631,6 +642,18 @@ const routes = {
       : process.platform === 'darwin' ? ['open', path ? ['-R', target] : [target]]
         : ['xdg-open', [path ? dirname(target) : target]]
     spawn(command, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref()
+    return { ok: true }
+  },
+  // A course's folder carries its code: it follows when the code changes, unless the new name is already taken.
+  'POST /api/renommer': async request => {
+    const { from, to } = await readBody(request)
+    const root = await requireRoot()
+    const [source, target] = [courseFolder(root, from), courseFolder(root, to)]
+    const [old, taken] = await Promise.all([source, target].map(path => stat(path).catch(() => null)))
+    if (!old || source === target) return { ok: true }
+    // Same folder under both names: only the case changes, on a disk that ignores it.
+    if (taken && taken.ino !== old.ino) throw new HttpError(409, `Le dossier ${basename(target)} existe déjà : les fichiers du cours restent dans ${basename(source)}.`)
+    await rename(source, target)
     return { ok: true }
   },
   'POST /api/chercher': async request => {
@@ -702,13 +725,17 @@ export const aiTools = {
   },
 }
 
+// A launch from the file manager may not get the shell's PATH (never on a Mac): also look where the usual installers
+// put these tools, Homebrew and MacPorts included.
+const toolFolders = () => [...new Set([...(process.env.PATH ?? '').split(delimiter).filter(Boolean), join(homedir(), '.local', 'bin'),
+  ...(process.platform === 'win32' ? [] : [join(homedir(), '.npm-global', 'bin'), '/opt/homebrew/bin', '/usr/local/bin', '/opt/local/bin', '/usr/bin'])])]
+// The npm versions of claude and codex start with « env node »: they need those folders too, and the one they are in.
+const toolEnv = command => ({ ...process.env, PATH: [dirname(command), ...toolFolders()].join(delimiter) })
+
 async function findCommand(name) {
   // On Windows only .exe is accepted: a .cmd shim would need a shell, which this route never uses.
   const extensions = process.platform === 'win32' ? ['.exe'] : ['']
-  // A launch from the file manager may not get the shell's PATH: also look where the usual installers put these tools.
-  const usual = process.platform === 'win32' ? [join(homedir(), '.local', 'bin')]
-    : [join(homedir(), '.local', 'bin'), join(homedir(), '.npm-global', 'bin'), '/usr/local/bin', '/usr/bin']
-  for (const folder of [...new Set([...(process.env.PATH ?? '').split(delimiter).filter(Boolean), ...usual])]) {
+  for (const folder of toolFolders()) {
     for (const extension of extensions) {
       const path = join(folder, name + extension)
       if (await access(path, constants.X_OK).then(() => true, () => false)) return path
@@ -788,9 +815,19 @@ async function askAI(request, response) {
   if (!command) throw new HttpError(404, `${tool.label} n’est pas installé sur ce PC.`)
   const model = typeof body.model === 'string' && /^[\w.:-]{0,60}$/.test(body.model) ? body.model : ''
   const system = String(body.system ?? '').slice(0, 8000)
-  let prompt = String(body.prompt ?? '')
+  const prompt = String(body.prompt ?? '')
   if (!prompt.trim()) throw new HttpError(400, 'Question vide')
   if (aiJob) throw new HttpError(409, 'Une réponse de l’IA est déjà en cours : attends-la ou arrête-la.')
+  // Taken before the files are read, so that a second question cannot slip in meanwhile.
+  aiJob = { kill() {} }
+  try {
+    await answer({ body, tool, command, model, system, prompt, response })
+  } finally {
+    aiJob = null
+  }
+}
+
+async function answer({ body, tool, command, model, system, prompt, response }) {
   let notice = ''
   if (Array.isArray(body.sources) && body.sources.length && typeof body.code === 'string') {
     const { text, empty, cut, cutAt } = await courseText(await requireRoot(), body.code, body.sources)
@@ -806,7 +843,9 @@ async function askAI(request, response) {
   }
   if (prompt.length > aiLimits.prompt) throw new HttpError(413, 'Demande trop longue pour l’IA : choisis moins de fichiers.')
   const folder = await mkdtemp(join(tmpdir(), 'blocus-ia-'))
-  const child = spawn(command, tool.args({ system, model }), { cwd: folder, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+  // Stopped while the files were being read: « close » has already fired, nothing would stop the AI any more.
+  if (response.destroyed) return rm(folder, { recursive: true, force: true })
+  const child = spawn(command, tool.args({ system, model }), { cwd: folder, env: toolEnv(command), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
   aiJob = child
   response.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
   const send = value => { if (!response.writableEnded) response.write(JSON.stringify(value) + '\n') }
@@ -833,7 +872,6 @@ async function askAI(request, response) {
     child.once('close', done)
   })
   clearTimeout(timer)
-  aiJob = null
   rm(folder, { recursive: true, force: true }).catch(() => {})
   if (!failed && code !== 0) failed = stderr.trim().split('\n').at(-1) || `${tool.label} s’est arrêté (code ${code}).`
   send(failed ? { error: failed } : { done: true })
@@ -847,6 +885,7 @@ const server = createServer(async (request, response) => {
     if (request.headers.host !== host) throw new HttpError(403, 'Hôte refusé')
     const url = new URL(request.url, pageUrl)
     if (request.method === 'GET' && url.pathname === '/') {
+      if (desktop.private && request.headers['x-blocus'] !== token) throw new HttpError(403, 'Blocus s’utilise dans sa propre fenêtre.')
       const html = (await readPage()).replace('</head>', `<script>window.token = '${token}'</script>\n</head>`)
       return response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(html)
     }
@@ -905,6 +944,22 @@ if (isMain && process.argv[2] === '--test') {
   assert.equal(revisionError({ rev: 0 }, '0'), null)
   assert.equal(revisionError({ rev: 4 }, '3')?.status, 412)
   assert.equal(revisionError({ rev: 4 }, undefined)?.status, 428)
+  // The copy promised before everything is replaced holds the last save, even right after another copy.
+  const saves = await mkdtemp(join(tmpdir(), 'blocus-saves-'))
+  const copies = async () => Promise.all((await readdir(join(saves, '.blocus-sauvegardes')).catch(() => [])).sort().map(async name =>
+    JSON.parse(await readFile(join(saves, '.blocus-sauvegardes', name), 'utf8')).title))
+  await writeData(saves, { title: 'un' })
+  await utimes(join(saves, 'blocus.json'), 0, 0)
+  await writeData(saves, { title: 'deux' }, '1')
+  await new Promise(done => setTimeout(done, 1100))
+  await writeData(saves, { title: 'trois' }, '2')
+  assert.deepEqual(await copies(), ['un'], 'one copy an hour, never overwritten by the next save')
+  await writeData(saves, { title: 'vide' }, '3', true)
+  assert.deepEqual(await copies(), ['un', 'trois'])
+  await writeFile(join(saves, 'blocus.json'), '{"rev":')
+  await assert.rejects(writeData(saves, { title: 'x' }, '4'), /abîmé/)
+  assert.equal(await readFile(join(saves, 'blocus.json'), 'utf8'), '{"rev":', 'a damaged file must stay as it is')
+  await rm(saves, { recursive: true, force: true })
   const claudeState = {}
   assert.deepEqual(aiTools.claude.read({ type: 'stream_event', event: { delta: { type: 'text_delta', text: 'Bon' } } }, claudeState), { text: 'Bon' })
   assert.equal(aiTools.claude.read({ type: 'assistant', message: { content: [{ type: 'text', text: 'Bon' }] } }, claudeState), null)
@@ -937,7 +992,7 @@ export const listen = () => new Promise((done, fail) => {
   server.listen(port, '127.0.0.1')
 })
 export const blocusRunning = () => fetch(`${pageUrl}api/qui`).then(response => response.json()).then(answer => answer?.app === 'blocus', () => false)
-export { pageUrl, port }
+export { pageUrl, port, token }
 
 if (isMain) {
   const openPage = !process.env.BLOCUS_NO_BROWSER

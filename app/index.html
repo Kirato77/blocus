@@ -146,6 +146,7 @@
       display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 14px; border: 1px solid var(--danger); border-radius: var(--radius);
       background: var(--surface); color: var(--danger); font-size: .9rem; box-shadow: 0 6px 24px rgb(0 0 0 / .18); }
     #status:empty { display: none; }
+    #update-note { margin-bottom: 18px; padding: 10px 14px; border-color: var(--accent); }
 
     @media (max-width: 860px) {
       .today, .courses { grid-template-columns: 1fr; }
@@ -320,6 +321,7 @@
       </div>
     </header>
 
+    <aside id="update-note" class="panel row" role="status" hidden></aside>
     <div id="view"></div>
     <p id="status" role="status"></p>
     <div class="toasts" id="toasts" aria-live="polite"></div>
@@ -344,6 +346,8 @@
     let conflict = false
     // Last text written to (or read from) blocus.json, to skip writes that would change nothing.
     let lastSaved = null
+    // Everything was just replaced (import, new start): the next save asks for a copy of what it overwrites.
+    let replacing = false
     const dirty = () => edits !== savedEdits
     const pendingKey = 'blocus-pending'
 
@@ -422,13 +426,14 @@
       })
     }
     const dialogButtons = (cancel, ok, danger) => h('div', { class: 'actions', style: 'margin-top: 0; justify-content: flex-end' },
-      cancel && h('button', { type: 'submit', class: 'btn', value: '' }, cancel),
+      // Not a submit button: Enter in a text field would press this one, the first.
+      cancel && h('button', { type: 'button', class: 'btn', onclick: event => event.target.closest('dialog').close('') }, cancel),
       h('button', { type: 'submit', class: `btn ${danger ? 'danger' : 'primary'}`, value: 'ok', autofocus: true }, ok))
     const ask = ({ title, text, ok = 'Confirmer', cancel = 'Annuler', danger = false }) =>
       modal([h('h2', {}, title), text && h('pre', {}, text), dialogButtons(cancel, ok, danger)]).then(value => value === 'ok')
     const inform = (title, text) => ask({ title, text, ok: 'OK', cancel: null })
     function askText({ title, text, label, value = '', ok = 'Valider' }) {
-      const input = h('input', { type: 'text', value, 'aria-label': label, style: 'width: 100%; padding: 8px 10px' })
+      const input = h('input', { type: 'text', value, autofocus: true, 'aria-label': label, style: 'width: 100%; padding: 8px 10px' })
       let answer = null
       return modal([h('h2', {}, title), text && h('p', { class: 'muted small' }, text), input, dialogButtons('Annuler', ok)],
         event => { if (event.submitter?.value === 'ok') answer = input.value.trim() }).then(() => answer || null)
@@ -476,7 +481,7 @@
         settings: { title: 'Blocus', subtitle: '', ...(value?.settings ?? {}) },
         courses: list(value?.courses).filter(course => course && typeof course.code === 'string').map(course => ({
           ...blankCourse(), ...course,
-          exams: list(course.exams), links: list(course.links), pages: list(course.pages).filter(page => typeof page === 'string'),
+          exams: list(course.exams).filter(Boolean), links: list(course.links).filter(Boolean), pages: list(course.pages).filter(page => typeof page === 'string'),
           files: list(course.files).filter(file => file && typeof file.path === 'string'), ignored: list(course.ignored),
           tasks: list(course.tasks).filter(task => task && typeof task.text === 'string'),
           academy: normalizeAcademy(course.academy),
@@ -532,12 +537,14 @@
       if (!token || !data || conflict) return saving
       const snapshot = JSON.stringify(data)
       const sent = edits
+      const replaces = replacing
       // Moving between pages changes nothing worth a write of the whole file.
-      if (snapshot === lastSaved) { savedEdits = Math.max(savedEdits, sent); return saving }
+      if (!inFlight && snapshot === lastSaved) { savedEdits = Math.max(savedEdits, sent); return saving }
       inFlight++
       showSaveState('Enregistrement…')
-      saving = saving.then(() => api('PUT', '/api/donnees', snapshot, revHeader())).then(
+      saving = saving.then(() => api('PUT', '/api/donnees', snapshot, { ...revHeader(), ...(replaces && { 'x-blocus-remplace': '1' }) })).then(
         result => {
+          if (replaces) replacing = false
           if (result?.rev != null) serverRev = result.rev
           savedEdits = Math.max(savedEdits, sent)
           lastSaved = snapshot
@@ -911,7 +918,7 @@
           [...groups].map(([group, entries]) => h('details', {}, h('summary', {}, `${group} · ${entries.length}`), links(entries)))),
         h('div', {},
           h('h3', {}, h('label', { for: 'notes' }, 'Mes notes')),
-          h('textarea', { id: 'notes', value: course.notes ?? '', placeholder: 'Chapitres, points faibles, questions pour le prof…', style: 'margin-top: 8px',
+          h('textarea', { id: 'notes', 'data-key': 'notes', value: course.notes ?? '', placeholder: 'Chapitres, points faibles, questions pour le prof…', style: 'margin-top: 8px',
             oninput: event => { course.notes = event.target.value; save() } })))
     }
 
@@ -1112,6 +1119,7 @@
         }
         downloads[code] = downloads[course.code]
         delete localFiles[course.code]
+        if (token) api('POST', '/api/renommer', { from: course.code, to: code }).catch(error => notify(error.message)).then(() => { delete localFiles[code]; render() })
         course.code = code
         ui.course = ui.editing = code
         save()
@@ -1332,7 +1340,7 @@
       }
       try {
         let result
-        if (typed) result = await askPath('Colle le chemin d’un dossier qui existe déjà, par exemple C:\\Users\\toi\\Documents\\Blocus ou /home/toi/Blocus.')
+        if (typed) result = await askPath('Colle le chemin d’un dossier qui existe déjà, par exemple C:\\Users\\toi\\Documents\\Blocus, /home/toi/Blocus ou /Users/toi/Blocus.')
         else {
           try {
             result = await api('POST', '/api/dossier', {})
@@ -1348,7 +1356,7 @@
         serverRev = stored?.rev ?? null
         // A new empty folder takes the current data with it; a folder that already has Blocus data wins.
         if (stored) { data = normalize(stored); lastSaved = JSON.stringify(data) }
-        else if (data) await flush()
+        else if (data) { lastSaved = null; await flush() }
         else data = localData()
         data ? render() : renderOnboarding({})
       } catch (error) {
@@ -1363,6 +1371,7 @@
       const choice = (title, text, onclick) => h('button', { type: 'button', class: 'choice', onclick }, h('strong', {}, title), h('span', { class: 'muted small' }, text))
       const start = value => {
         data = value
+        replacing = true
         ui.view = data.courses.length ? 'today' : 'settings'
         save()
         flush()
@@ -1436,16 +1445,13 @@
     function render() {
       if (!data) return
       setHeader()
-      const focused = document.activeElement?.dataset?.key
+      renderedOn = today()
+      const active = [document.activeElement, changing].find(element => element && view.contains(element))
+      const rank = active && likeIt(active).indexOf(active)
       const navScroll = document.querySelector('.academy-nav')?.scrollTop
       document.querySelectorAll('#views button').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.view === ui.view)))
       const renderers = { calendar: renderCalendar, courses: renderCourses, academy: renderAcademy, settings: renderSettings }
       view.replaceChildren((renderers[ui.view] ?? renderToday)())
-      if (focused) {
-        const element = document.querySelector(`[data-key="${CSS.escape(focused)}"]`)
-        element?.focus()
-        if (['text', 'search'].includes(element?.type)) element.setSelectionRange(element.value.length, element.value.length)
-      }
       // The chapter list scrolls on its own: keep its place, and keep the open sheet in sight.
       const nav = document.querySelector('.academy-nav')
       if (nav) {
@@ -1457,11 +1463,31 @@
       }
       // Renderers fill in defaults (first course…), so the route is read after them.
       const route = routeOf()
-      if (route !== location.hash) {
+      const moved = route !== location.hash
+      if (moved) {
         history[restoring || !location.hash ? 'replaceState' : 'pushState'](null, '', route)
         toTop()
       }
+      // The keyboard stays on the control it was on, with the same text cursor.
+      if (active && (active.dataset.key || !moved)) {
+        const element = likeIt(active)[rank]
+        element?.focus({ preventScroll: true })
+        // The browser may still be moving to an element that is gone, and land on nothing.
+        setTimeout(() => { if (document.activeElement === document.body) element?.focus({ preventScroll: true }) })
+        if (element?.type === active.type && ['text', 'search', 'textarea'].includes(active.type)) element.setSelectionRange(active.selectionStart, active.selectionEnd)
+      }
     }
+    // Tab out of a changed field: it has already lost the focus when its change redraws the page.
+    let changing = null
+    document.addEventListener('change', event => { changing = event.target }, true)
+    document.addEventListener('change', () => { changing = null })
+    // A redraw replaces every element: the same control is the one with the same key, else the same rank among its likes.
+    const likeIt = active => active.dataset.key ? [...view.querySelectorAll(`[data-key="${CSS.escape(active.dataset.key)}"]`)]
+      : [...view.querySelectorAll(active.tagName)].filter(item => !item.dataset.key && item.type === active.type && item.className === active.className
+        && item.getAttribute('aria-label') === active.getAttribute('aria-label'))
+    // Left open overnight, the window must not show yesterday's plan.
+    let renderedOn = null
+    setInterval(() => { if (renderedOn && renderedOn !== today()) render() }, 60_000)
 
     // Opens a course's sheets, or one sheet, from anywhere in the app.
     function openSheets(course, item = null) {
@@ -1530,8 +1556,9 @@
         event.preventDefault()
         return document.querySelector('[data-key="academy-search"]')?.focus()
       }
-      if (ui.academyItem?.kind === 'quiz' && !event.target.closest('button')) {
-        if (event.key === ' ') return press('show-answer')
+      if (ui.academyItem?.kind === 'quiz') {
+        // On a button, Space presses that button.
+        if (event.key === ' ' && !event.target.closest('button')) return press('show-answer')
         // event.code: on AZERTY the 1 and 2 keys type & and é without Shift.
         if (['Digit1', 'Numpad1'].includes(event.code) || event.key === '1') return press('knew')
         if (['Digit2', 'Numpad2'].includes(event.code) || event.key === '2') return press('missed')
@@ -1547,6 +1574,14 @@
     const quitButton = document.querySelector('#quit')
     quitButton.innerHTML = iconSvg('power')
     quitButton.hidden = !token || /\bElectron\//.test(navigator.userAgent)
+    // Called by the desktop app where it cannot install a new version by itself (macOS).
+    window.blocusUpdate = version => {
+      const note = document.querySelector('#update-note')
+      note.replaceChildren(h('span', { style: 'flex: 1 1 260px' }, `Blocus ${version} est disponible. Télécharge-la, puis remplace Blocus dans ton dossier Applications.`),
+        h('a', { href: 'https://github.com/Kirato77/blocus/releases/latest', target: '_blank', rel: 'noopener' }, 'Voir la nouvelle version ↗'),
+        h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Fermer', onclick: () => { note.hidden = true } }, '×'))
+      note.hidden = false
+    }
     // Called by the desktop app before its window closes: true once everything is written to the data folder.
     window.blocusBeforeQuit = async () => { await flush(); return !(dirty() || conflict) }
     quitButton.addEventListener('click', async () => {
@@ -1573,6 +1608,7 @@
         if (!imported) throw new Error()
         if (data && !await ask({ title: 'Remplacer tes données ?', text: 'Tes cours, tâches, notes et fiches actuels sont remplacés par ceux du fichier. Une copie reste dans .blocus-sauvegardes.', ok: 'Remplacer', danger: true })) return
         data = imported
+        replacing = true
         ui.view = 'today'
         save()
         await flush()
@@ -2692,8 +2728,8 @@
             area(item, 'statement', 'Énoncé', 'L’énoncé complet.'),
             h('h3', {}, 'Étapes de la correction'),
             rows(item.steps, step => h('div', { class: 'grid-form', style: 'flex: 1' },
-              h('input', { type: 'text', value: step.title, placeholder: 'Titre de l’étape (facultatif)', oninput: event => { step.title = event.target.value; save() } }),
-              h('textarea', { class: 'small', value: step.text, placeholder: 'Ce qu’on fait et pourquoi.', oninput: event => { step.text = event.target.value; save() } })),
+              h('input', { type: 'text', value: step.title, placeholder: 'Titre de l’étape (facultatif)', 'aria-label': 'Titre de l’étape', oninput: event => { step.title = event.target.value; save() } }),
+              h('textarea', { class: 'small', value: step.text, placeholder: 'Ce qu’on fait et pourquoi.', 'aria-label': 'Texte de l’étape', oninput: event => { step.text = event.target.value; save() } })),
             () => ({ title: '', text: '' }), '+ Ajouter une étape'),
             h('h3', {}, 'Notions utilisées'),
             h('div', { class: 'check-list' }, course.academy.concepts.map(concept => h('label', {},
@@ -2704,8 +2740,8 @@
         kind === 'concept' && h('div', { class: 'stack', style: 'gap: 8px' },
           h('h3', {}, 'Questions de rappel'),
           rows(item.questions, question => h('div', { class: 'grid-form', style: 'flex: 1' },
-            h('input', { type: 'text', value: question.q, placeholder: 'Question', oninput: event => { question.q = event.target.value; save() } }),
-            h('textarea', { class: 'small', value: question.a, placeholder: 'Réponse', oninput: event => { question.a = event.target.value; save() } })),
+            h('input', { type: 'text', value: question.q, placeholder: 'Question', 'aria-label': 'Question', oninput: event => { question.q = event.target.value; save() } }),
+            h('textarea', { class: 'small', value: question.a, placeholder: 'Réponse', 'aria-label': 'Réponse', oninput: event => { question.a = event.target.value; save() } })),
           () => ({ q: '', a: '' }), '+ Ajouter une question')),
         h('div', { class: 'stack', style: 'gap: 8px' },
           h('h3', {}, 'Dans le cours'),

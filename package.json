@@ -1,7 +1,7 @@
 {
   "name": "blocus",
   "productName": "Blocus",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Planificateur de blocus hors ligne : examens, plan du jour, fiches de révision, téléchargement des cours Moodle et IA locale.",
   "author": "Kirato77",
@@ -39,12 +39,6 @@
       "url": "https://github.com/Kirato77/blocus/releases/latest/download"
     },
     "afterPack": "scripts/after-pack.cjs",
-    "extraFiles": [
-      {
-        "from": "LICENSE",
-        "to": "LICENSE.blocus.txt"
-      }
-    ],
     "win": {
       "target": [
         {
@@ -54,7 +48,13 @@
           ]
         }
       ],
-      "icon": "app/icon.png"
+      "icon": "app/icon.png",
+      "extraFiles": [
+        {
+          "from": "LICENSE",
+          "to": "LICENSE.blocus.txt"
+        }
+      ]
     },
     "nsis": {
       "oneClick": true,
@@ -62,6 +62,37 @@
       "runAfterFinish": true,
       "shortcutName": "Blocus",
       "artifactName": "blocus-windows-x64-setup.exe"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "icon": "app/icon.png",
+      "category": "public.app-category.education",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "electronLanguages": [
+        "fr"
+      ],
+      "extendInfo": {
+        "NSDocumentsFolderUsageDescription": "Blocus y lit et enregistre ton planning si ton dossier Blocus s’y trouve.",
+        "NSDesktopFolderUsageDescription": "Blocus y lit et enregistre ton planning si ton dossier Blocus s’y trouve.",
+        "NSDownloadsFolderUsageDescription": "Blocus y lit et enregistre ton planning si ton dossier Blocus s’y trouve."
+      },
+      "extraResources": [
+        {
+          "from": "LICENSE",
+          "to": "LICENSE.blocus.txt"
+        }
+      ]
+    },
+    "dmg": {
+      "artifactName": "blocus-macos-universal.dmg"
     },
     "linux": {
       "target": [
@@ -75,7 +106,13 @@
       "icon": "app/icon.png",
       "category": "Education",
       "executableName": "blocus",
-      "syncDesktopName": true
+      "syncDesktopName": true,
+      "extraFiles": [
+        {
+          "from": "LICENSE",
+          "to": "LICENSE.blocus.txt"
+        }
+      ]
     },
     "appImage": {
       "artifactName": "blocus-linux-x64.AppImage"
