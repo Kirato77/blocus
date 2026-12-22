@@ -1,0 +1,41 @@
+name: CI
+
+# Every push builds both executables and runs them as a new user would (scripts/smoke.mjs):
+# the Windows job is the real Windows test.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            file: blocus-linux-x64
+          - os: windows-latest
+            file: blocus-windows-x64.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      # Actions pinned by commit (a moved tag cannot change them); Dependabot keeps them current.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.14.0
+
+      - run: npm test
+      - run: npm run build
+      - run: node scripts/smoke.mjs dist/${{ matrix.file }}

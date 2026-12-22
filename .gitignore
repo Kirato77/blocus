@@ -1,0 +1,6 @@
+node_modules/
+dist/
+# Personal data never belongs in the repository.
+blocus.json
+.blocus-sauvegardes/
+*.pdf

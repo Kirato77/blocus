@@ -1,0 +1,87 @@
+name: Release
+
+# A tag v* builds the two executables, tests each one, and publishes them together:
+# the release stays a draft unless both builds and both smoke tests pass.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref_name }}
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "Blocus $TAG" --notes "Construction en cours."
+
+  build:
+    needs: draft
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            file: blocus-linux-x64
+          - os: windows-latest
+            file: blocus-windows-x64.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.14.0
+
+      - run: npm test
+      - run: npm run build
+      - run: node scripts/smoke.mjs dist/${{ matrix.file }}
+
+      - name: Attach to the draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" "dist/${{ matrix.file }}" --repo "$GITHUB_REPOSITORY" --clobber
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish with checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir assets
+          sums="$(cd assets && sha256sum blocus-windows-x64.exe blocus-linux-x64)"
+          cat > notes.md <<NOTES
+          Deux exécutables, sans installation :
+
+          - **Windows 11** : \`blocus-windows-x64.exe\`
+          - **Linux** (Ubuntu, Debian, Fedora, Arch…) : \`blocus-linux-x64\`
+
+          Premier lancement, connexion à Moodle et IA : voir le [README](https://github.com/$GITHUB_REPOSITORY#readme).
+
+          SHA-256 :
+
+          \`\`\`
+          $sums
+          \`\`\`
+          NOTES
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md --draft=false --latest
