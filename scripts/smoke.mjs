@@ -48,7 +48,8 @@ try {
     pending.get(message.id)?.(message.result)
   }
   const cdp = (method, params = {}) => new Promise(done => { pending.set(++id, done); socket.send(JSON.stringify({ id, method, params })) })
-  const evaluate = async expression => (await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result.value
+  // undefined while the page is (re)loading
+  const evaluate = async expression => (await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true }))?.result?.value
   let screen = ''
   for (let i = 0; i < 40 && !screen.includes('Bienvenue dans Blocus'); i++) {
     screen = await evaluate('document.querySelector("#view")?.innerText ?? ""')
@@ -58,7 +59,6 @@ try {
   assert.equal(await evaluate('document.querySelector("#quit").hidden'), true, 'the desktop app closes with its window, not a Quit button')
   const shot = await cdp('Page.captureScreenshot', { format: 'png' })
   writeFileSync(join('dist', `smoke-${process.platform}.png`), Buffer.from(shot.data, 'base64'))
-  socket.close()
 
   const page = await (await fetch(base)).text()
   const token = page.match(/window\.token = '([0-9a-f]{32})'/)?.[1]
@@ -77,9 +77,31 @@ try {
   await api('PUT', '/api/donnees', { courses: [course], settings: {} })
   assert.equal(JSON.parse(readFileSync(join(folder, 'blocus.json'), 'utf8')).courses[0].code, 'TEST101', 'the save did not reach the data folder')
 
+  // The window picks up the folder, opens a course PDF in a window of its own, and saves an edit made just before quitting.
+  mkdirSync(join(folder, 'TEST101'))
+  writeFileSync(join(folder, 'TEST101', 'cours.pdf'), '%PDF-1.1\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 144]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n')
+  await cdp('Page.reload')
+  for (let i = 0; i < 40 && !(await evaluate('document.body.innerText') ?? '').includes('TEST101'); i++) await wait(500)
+  await evaluate(`window.open('/api/fichier?code=TEST101&path=cours.pdf&t=' + window.token + '#page=1', '_blank'); true`)
+  let pdf = null
+  for (let i = 0; i < 40 && !pdf; i++) {
+    const targets = await fetch(`http://127.0.0.1:${debugPort}/json/list`).then(response => response.json(), () => [])
+    pdf = targets.find(item => item.type === 'page' && item.url.includes('/api/fichier'))
+    if (!pdf) await wait(500)
+  }
+  assert.ok(pdf, 'a course PDF did not open in a window')
+  await fetch(`http://127.0.0.1:${debugPort}/json/close/${pdf.id}`)
+  await evaluate(`location.hash = '#/reglages'; new Promise(done => setTimeout(done, 500)).then(() => {
+    const input = [...document.querySelectorAll('label')].find(label => label.firstChild?.textContent === 'Titre').querySelector('input')
+    input.value = 'Fermé tout de suite'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })`)
+  socket.close()
+
   await api('POST', '/api/quitter', {})
   const code = await Promise.race([exited, wait(30_000).then(() => 'timeout')])
   assert.equal(code, 0, 'Quit did not close the app')
+  assert.equal(JSON.parse(readFileSync(join(folder, 'blocus.json'), 'utf8')).settings.title, 'Fermé tout de suite', 'an edit made just before quitting was lost')
   console.log('Smoke test OK')
 } finally {
   if (app.exitCode === null) app.kill()

@@ -1182,7 +1182,7 @@
           token
             ? [h('p', {}, 'Tes données (blocus.json) et un dossier par cours sont rangés ici. Synchronise ce dossier pour retrouver tout sur un autre PC.'),
               h('p', {}, h('code', {}, serverRoot ?? '—')),
-              h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', onclick: () => chooseRoot() }, 'Changer de dossier'),
+              h('div', { class: 'row', style: 'gap: 12px 18px' }, h('button', { type: 'button', class: 'btn', onclick: () => chooseRoot() }, 'Changer de dossier'),
                 h('button', { type: 'button', class: 'link-btn', onclick: () => chooseRoot({ typed: true }) }, 'Indiquer le chemin à la main'))]
             : h('p', { class: 'muted' }, 'Page ouverte hors de l’app : tes données restent dans ce navigateur. Lance l’app Blocus pour les ranger dans un dossier, télécharger et ouvrir tes fichiers.')),
         token && renderMoodleImport(),
@@ -1372,7 +1372,7 @@
         h('h2', {}, 'Bienvenue dans Blocus'),
         needFolder
           ? [h('p', {}, 'Blocus range tes données (blocus.json) et les fichiers de tes cours dans un seul dossier. Synchronise-le (Nextcloud, Drive, clé USB…) pour tout retrouver sur un autre PC.'),
-            h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn primary', onclick: () => chooseRoot() }, 'Choisir mon dossier Blocus'),
+            h('div', { class: 'row', style: 'gap: 12px 18px' }, h('button', { type: 'button', class: 'btn primary', onclick: () => chooseRoot() }, 'Choisir mon dossier Blocus'),
               h('button', { type: 'button', class: 'link-btn', onclick: () => chooseRoot({ typed: true }) }, 'Indiquer le chemin à la main'))]
           : [h('p', { class: 'muted' }, 'Par quoi veux-tu commencer ?'),
             choice('Importer un fichier', 'Un export Blocus fait sur un autre PC, ou un programme partagé par un ami.', () => document.querySelector('#import-file').click()),
