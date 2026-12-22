@@ -309,7 +309,9 @@ async function platformTab(origin) {
 async function inTab(tab, source, ...args) {
   // A tab that just opened is still on about:blank, and one sent to the login page is on another origin.
   for (let attempt = 0; ; attempt++) {
+    // Between two pages there is nothing to ask yet: Chrome answers with an error.
     const { result } = await tab.call('Runtime.evaluate', { expression: 'document.readyState === "complete" && location.origin', returnByValue: true }, tab.sessionId)
+      .catch(error => { if (/execution context/i.test(error.message)) return { result: {} }; throw error })
     if (result.value === tab.origin) break
     if (attempt === 40) throw new LoginError(`Connecte-toi sur ${new URL(tab.origin).hostname} dans la fenêtre Chrome ouverte par Blocus, puis réessaie.`)
     await new Promise(done => setTimeout(done, 500))
