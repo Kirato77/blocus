@@ -79,6 +79,14 @@ try {
   const pdf = await until(async () => (await app.targets()).find(item => item.type === 'page' && item.url.includes('/api/fichier')))
   assert.ok(pdf, 'a course PDF did not open in a window')
 
+  // A sheet shows a picture of the course's folder; a missing one, or one outside that folder, leaves its caption.
+  mkdirSync(join(folder, 'TEST102', '.schemas'))
+  writeFileSync(join(folder, 'TEST102', '.schemas', 'a.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>')
+  const sheet = { id: 'schema', title: 'Fiche illustrée', summary: 'Texte.\n\n![Légende `X[1]`](.schemas/a.svg)\n\n![Absente](b.png)\n\n![Dehors](../TEST102/.schemas/../../a.svg)' }
+  await evaluate(`Object.assign(data.courses[0], { code: 'TEST102', academy: normalizeAcademy({ concepts: [${JSON.stringify(sheet)}] }) }); location.hash = '#/academy/TEST102/notion/schema'; true`)
+  const figures = await until(() => evaluate(`(() => { const all = [...document.querySelectorAll('figure')].map(item => [item.querySelector('img')?.naturalWidth ?? null, item.innerText.trim()]); return all.length && all.every(([width]) => width !== 0) && all })()`), 10)
+  assert.deepEqual(figures, [[40, 'Légende X[1]'], [null, 'Absente'], [null, 'Dehors']])
+
   // The login browser starts and answers (in CI, where one is installed): the platform does not exist, so the login fails.
   if (process.env.CI) {
     const answer = await app.request('POST', '/api/mes-cours', { url: 'https://moodle.invalid' })

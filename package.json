@@ -1,7 +1,7 @@
 {
   "name": "blocus",
   "productName": "Blocus",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "Planificateur de blocus hors ligne : examens, plan du jour, fiches de révision, téléchargement des cours Moodle et IA locale.",
   "author": "Kirato77",

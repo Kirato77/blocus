@@ -90,6 +90,7 @@ Tes données ne sont jamais touchées par une mise à jour.
 - **Calendrier** des examens, échéances et tâches, avec un export vers ton agenda (.ics).
 - **Cours** : dates, consignes, liens, notes, tâches et fichiers du cours. Un PDF s'ouvre dans une fenêtre de Blocus ; un Word, un PowerPoint ou un zip, dans le programme habituel de ton PC.
 - **Fiches de révision** (onglet Academy) : l'essentiel, une intuition, l'énoncé exact, un exemple, les pièges et des questions de rappel. Tu as aussi des quiz, des révisions espacées, et des démonstrations et exercices à dévoiler étape par étape.
+  - Une fiche peut contenir des images du dossier du cours : écris `![légende](Schémas/exemple.png)` sur sa propre ligne.
 - **Partage** : « Partager mon programme » donne à tes amis tes cours et tes liens, sans tes notes ni ta progression.
 
 ## Moodle

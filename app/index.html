@@ -227,6 +227,11 @@
     ul.rich, ol.rich { padding-left: 20px; display: grid; gap: 4px; }
     li > ul.rich, li > ol.rich { margin-top: 4px; }
     p.rich { white-space: pre-line; }
+    figure.rich { margin: 12px 0 6px; }
+    /* Course pictures are drawn for white paper, whatever the theme. */
+    figure.rich img { display: block; max-width: 100%; max-height: 360px; padding: 12px; background: #fff; border: 1px solid var(--line); border-radius: 8px; }
+    figure.rich a { display: inline-block; max-width: 100%; }
+    figcaption { margin-top: 6px; color: var(--muted); font-size: .88rem; }
     code.math { font-family: "STIX Two Math", "Cambria Math", "Latin Modern Math", Georgia, serif; font-size: 1.04em; background: var(--sunken); padding: 0 4px; border-radius: 4px; }
     .field-pitfalls { border-left: 3px solid var(--danger); padding-left: 12px; }
     .field-formal { border-left: 3px solid var(--c, var(--accent)); padding-left: 12px; }
@@ -1912,15 +1917,26 @@
       return academy
     }
 
-    // Light formatting for sheet text: paragraphs, "- " lists, **bold**, `formula`. Built as DOM nodes, never as HTML.
+    // Light formatting for sheet text: paragraphs, "- " lists, **bold**, `formula`, and pictures of the course's folder
+    // (`![caption](path)`, a paragraph of its own). Built as DOM nodes, never as HTML.
     function inline(text) {
       return text.split(/(\*\*[^*]+\*\*|`[^`]+`)/).filter(Boolean).map(part =>
         /^\*\*[^*]+\*\*$/.test(part) ? h('strong', {}, inline(part.slice(2, -2)))
           : /^`[^`]+`$/.test(part) ? h('code', { class: 'math' }, part.slice(1, -1)) : part)
     }
     const listItem = /^(\s*)([-•]|\d+[.)]) (.*)$/
-    function rich(text) {
+    const pictureLine = /^!\[(.*)\]\(([^()]+\.(?:svg|png|jpe?g|gif))\)$/i
+    const fileHref = (course, path, page) => `/api/fichier?code=${encodeURIComponent(course.code)}&path=${encodeURIComponent(path)}&t=${token}${page ? `#page=${page}` : ''}`
+    // Without a course (an AI answer) or a server, and when the file is missing, only the caption is left.
+    function picture(course, caption, path) {
+      const image = course && token && h('a', { href: fileHref(course, path), target: '_blank', title: 'Ouvrir en grand' },
+        h('img', { src: fileHref(course, path), alt: caption.replace(/[*`]/g, '') || 'Schéma', onerror: event => event.target.parentNode.remove() }))
+      return h('figure', { class: 'rich' }, image, caption && h('figcaption', {}, inline(caption)))
+    }
+    function rich(text, course) {
       return String(text ?? '').trim().split(/\n\s*\n/).filter(Boolean).map(block => {
+        const [, caption, path] = block.trim().match(pictureLine) ?? []
+        if (path) return picture(course, caption, path)
         const lines = block.split('\n')
         const first = lines.findIndex(line => listItem.test(line))
         if (first < 0) return h('p', { class: 'rich' }, inline(block))
@@ -2389,7 +2405,6 @@
         if (!files.has(source.path)) files.set(source.path, { label: source.label, pages: new Set() })
         if (source.page) files.get(source.path).pages.add(source.page)
       }
-      const href = (path, page) => `/api/fichier?code=${encodeURIComponent(course.code)}&path=${encodeURIComponent(path)}&t=${token}${page ? `#page=${page}` : ''}`
       return h('div', {},
         h('h3', {}, 'Dans le cours'),
         h('ul', { class: 'sources' }, [...files].map(([path, file]) => {
@@ -2397,8 +2412,8 @@
           const pages = [...file.pages].sort((a, b) => a - b)
           if (!token) return h('li', { class: 'muted' }, `${name}${pages.length ? ` · p. ${pages.join(', ')}` : ''}`)
           return h('li', {}, pages.length
-            ? [`${name} · p. `, pages.map((page, index) => [index ? ', ' : '', h('a', { href: href(path, page), target: '_blank', 'aria-label': `${name}, page ${page}` }, String(page))])]
-            : h('a', { href: href(path), target: '_blank' }, name))
+            ? [`${name} · p. `, pages.map((page, index) => [index ? ', ' : '', h('a', { href: fileHref(course, path, page), target: '_blank', 'aria-label': `${name}, page ${page}` }, String(page))])]
+            : h('a', { href: fileHref(course, path), target: '_blank' }, name))
         })))
     }
 
@@ -2440,8 +2455,8 @@
             concept.questions.length > 0 && h('button', { type: 'button', class: 'btn', onclick: () => startQuiz(course, [concept], concept.title) }, 'M’interroger'),
             h('button', { type: 'button', class: 'link-btn small', onclick: () => go('edit-concept', concept.id) }, 'Modifier'))),
         aiPanel(`concept:${course.code}:${concept.id}`),
-        concept.summary && h('div', { class: 'lead' }, rich(concept.summary)),
-        conceptFields.slice(1).filter(([key]) => concept[key]).map(([key, label]) => h('div', { class: `field-${key}` }, h('h3', {}, label), rich(concept[key]))),
+        concept.summary && h('div', { class: 'lead' }, rich(concept.summary, course)),
+        conceptFields.slice(1).filter(([key]) => concept[key]).map(([key, label]) => h('div', { class: `field-${key}` }, h('h3', {}, label), rich(concept[key], course))),
         sourceLinks(course, concept.sources),
         related.length > 0 && h('div', {},
           h('h3', {}, 'S’entraîner'),
@@ -2470,10 +2485,10 @@
           h('div', { class: 'actions' },
             h('button', { type: 'button', class: 'btn', onclick: () => hint(shown - 1) }, icon('ai'), 'Un indice de l’IA'),
             h('button', { type: 'button', class: 'link-btn small', onclick: () => go('edit-exercise', exercise.id) }, 'Modifier'))),
-        exercise.statement && h('div', { class: 'lead' }, rich(exercise.statement)),
+        exercise.statement && h('div', { class: 'lead' }, rich(exercise.statement, course)),
         isProof && shown === 0 && h('p', { class: 'muted small' }, 'Rédige d’abord la démonstration de mémoire sur papier, puis dévoile les étapes une à une pour comparer.'),
         exercise.steps.length > 0 && h('ol', { class: 'steps' }, exercise.steps.slice(0, shown).map((step, index) => h('li', { class: 'step' },
-          step.title && h('strong', {}, inline(step.title)), rich(step.text),
+          step.title && h('strong', {}, inline(step.title)), rich(step.text, course),
           h('button', { type: 'button', class: 'link-btn small', onclick: () => hint(index, true) }, 'Je ne comprends pas cette étape')))),
         aiPanel(`exercise:${course.code}:${exercise.id}`),
         h('div', { class: 'actions' },
@@ -2565,10 +2580,10 @@
           h('span', { class: 'tag' }, inline(`${quiz.title} · ${quiz.index + 1}/${quiz.items.length}`)),
           bar(quiz.index, quiz.items.length),
           concept && h('p', { class: 'muted small' }, inline(concept.title))),
-        h('div', { class: 'lead' }, rich(item.q)),
+        h('div', { class: 'lead' }, rich(item.q, course)),
         quiz.shown
           ? [quiz.typed.trim() && h('div', {}, h('h3', {}, 'Ta réponse'), h('p', { class: 'rich' }, quiz.typed)),
-            h('div', {}, h('h3', {}, 'Réponse de la fiche'), h('div', { class: 'answer', style: 'margin-top: 6px' }, rich(item.a))),
+            h('div', {}, h('h3', {}, 'Réponse de la fiche'), h('div', { class: 'answer', style: 'margin-top: 6px' }, rich(item.a, course))),
             aiPanel(key),
             h('div', { class: 'actions' },
               h('button', { type: 'button', class: 'btn primary', 'data-key': 'knew', onclick: () => answer(true) }, 'Je savais'),
@@ -2715,7 +2730,7 @@
           h('button', { type: 'button', class: 'btn primary', onclick: () => go(kind, item.id) }, 'Terminé')),
         h('datalist', { id: 'academy-chapters' }, chaptersOf(course).map(chapter => h('option', { value: chapter }))),
         h('datalist', { id: 'academy-files' }, paths.map(path => h('option', { value: path }))),
-        h('p', { class: 'muted small' }, 'Mise en forme : une ligne vide sépare les paragraphes, « - » fait une liste, **gras**, `formule`.'),
+        h('p', { class: 'muted small' }, 'Mise en forme : une ligne vide sépare les paragraphes, « - » fait une liste, **gras**, `formule`. Une image du dossier du cours, sur sa propre ligne : ![légende](Schémas/exemple.png).'),
         h('div', { class: 'grid-form' },
           text('chapter', 'Chapitre', { list: 'academy-chapters', placeholder: 'Chapitre 2 · Arithmétique' }),
           text('title', 'Titre', { 'data-key': 'sheet-title' }),
