@@ -1,7 +1,9 @@
 // Blocus desktop app: the local server (server.mjs) behind a window of its own.
-import { app, BrowserWindow, dialog, Menu, nativeTheme, screen, session, shell } from 'electron'
+import { app, BrowserWindow, dialog, Menu, nativeTheme, Notification, screen, session, shell } from 'electron'
+import electronUpdater from 'electron-updater'
 import { readFile, writeFile } from 'node:fs/promises'
 import { delimiter, join } from 'node:path'
+import { releaseKey, signedBy } from './update.mjs'
 
 // Settings and window storage in their own folder: Electron would pick « Blocus », and older copies of the planner use
 // « blocus ». BLOCUS_CONFIG_DIR, when set (tests), moves all of it elsewhere.
@@ -12,6 +14,7 @@ app.setAppUserModelId('io.github.kirato77.blocus')
 app.commandLine.appendSwitch('lang', 'fr')
 
 // The AppImage launcher adds its own folders and variables; claude, codex, pdftotext and the browser started from Blocus must not inherit them.
+// APPIMAGE stays: the updater replaces that file.
 const appDir = process.env.APPDIR
 if (appDir) {
   for (const name of ['LD_LIBRARY_PATH', 'PATH', 'XDG_DATA_DIRS', 'GSETTINGS_SCHEMA_DIR', 'QT_PLUGIN_PATH', 'PERLLIB', 'PYTHONPATH']) {
@@ -20,8 +23,15 @@ if (appDir) {
     if (kept.length) process.env[name] = kept.join(delimiter)
     else delete process.env[name]
   }
-  for (const name of ['APPDIR', 'APPIMAGE', 'ARGV0', 'OWD']) delete process.env[name]
+  for (const name of ['APPDIR', 'ARGV0', 'OWD']) delete process.env[name]
 }
+
+// No spellchecker: on Linux it downloads its dictionaries from Google as soon as a session starts (the updater's too).
+const noSpellchecker = target => {
+  target.setSpellCheckerEnabled(false)
+  target.setSpellCheckerLanguages([])
+}
+app.on('session-created', noSpellchecker)
 
 // No top-level await on app.whenReady() here: Electron fires « ready » only once this module has finished loading.
 if (!app.requestSingleInstanceLock()) app.quit()
@@ -33,10 +43,8 @@ else {
 }
 
 async function start() {
-  // No spellchecker: on Linux it downloads its dictionaries from Google as soon as it starts, and Blocus only goes
-  // online when asked. Done first, before the download begins.
-  session.defaultSession.setSpellCheckerEnabled(false)
-  session.defaultSession.setSpellCheckerLanguages([])
+  // Done first, before the download begins.
+  noSpellchecker(session.defaultSession)
   const server = await import('./server.mjs')
   const icon = join(import.meta.dirname, 'icon.png')
   const local = url => url.startsWith(server.pageUrl)
@@ -151,5 +159,40 @@ async function start() {
     })
 
     await window.loadURL(server.pageUrl)
+    watchUpdates(window)
   }
+}
+
+// Checks GitHub at start and every 6 hours. A new version, once its signature holds, downloads in the background and
+// installs when Blocus closes (never while Windows shuts down). BLOCUS_UPDATE_URL and BLOCUS_UPDATE_KEY point the tests at
+// their own release; BLOCUS_UPDATE_URL= (empty) turns updates off.
+function watchUpdates(window) {
+  const feed = process.env.BLOCUS_UPDATE_URL
+  if (!app.isPackaged || feed === '') return
+  const { autoUpdater } = electronUpdater
+  if (feed) autoUpdater.setFeedURL({ provider: 'generic', url: feed })
+  autoUpdater.autoDownload = false
+  // The updater would send an id unique to this copy with every request: the same value for everyone instead.
+  autoUpdater.requestHeaders = { 'x-user-staging-id': 'blocus' }
+  // Differential download would fetch the previous release's block map, which « latest/download » no longer serves.
+  autoUpdater.disableDifferentialDownload = true
+  autoUpdater.on('error', error => console.error('Mise à jour :', error.message))
+  window.on('session-end', () => { autoUpdater.autoInstallOnAppQuit = false })
+  const key = process.env.BLOCUS_UPDATE_KEY ?? releaseKey
+  let downloaded = false
+  const check = async () => {
+    if (downloaded) return
+    try {
+      const result = await autoUpdater.checkForUpdates()
+      if (!result?.isUpdateAvailable) return
+      if (!signedBy(result.updateInfo, key)) throw new Error(`la version ${result.updateInfo.version} n’est pas signée par Blocus : ignorée`)
+      await autoUpdater.downloadUpdate()
+      downloaded = true
+      new Notification({ title: `Blocus ${result.updateInfo.version} est prêt`, body: 'La mise à jour s’installera quand tu fermeras Blocus.', icon: join(import.meta.dirname, 'icon.png') }).show()
+    } catch (error) {
+      console.error('Mise à jour :', error.message)
+    }
+  }
+  check()
+  setInterval(check, 6 * 3600_000)
 }

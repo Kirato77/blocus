@@ -4,3 +4,4 @@ dist/
 blocus.json
 .blocus-sauvegardes/
 *.pdf
+dist-next/

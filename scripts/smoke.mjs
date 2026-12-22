@@ -17,7 +17,8 @@ const folder = join(home, 'Mes révisions')
 mkdirSync(folder)
 const port = 47700 + Math.floor(Math.random() * 200)
 const debugPort = port + 300
-const env = { ...process.env, BLOCUS_PORT: String(port), BLOCUS_CONFIG_DIR: join(home, 'config'), XDG_DATA_HOME: join(home, 'data') }
+// No update check: the run must not depend on what GitHub serves today (scripts/update-test.mjs covers updates).
+const env = { ...process.env, BLOCUS_PORT: String(port), BLOCUS_CONFIG_DIR: join(home, 'config'), XDG_DATA_HOME: join(home, 'data'), BLOCUS_UPDATE_URL: '' }
 const wait = ms => new Promise(done => setTimeout(done, ms))
 
 const app = spawn(command, [...args, `--remote-debugging-port=${debugPort}`], { env, stdio: ['ignore', 'inherit', 'inherit'] })
@@ -29,7 +30,7 @@ try {
     who = await fetch(`${base}/api/qui`).then(response => response.json(), () => null)
     if (!who) await wait(500)
   }
-  assert.deepEqual(who, { app: 'blocus' }, 'the app did not start its server')
+  assert.equal(who?.app, 'blocus', 'the app did not start its server')
 
   // The window itself, through the DevTools protocol: it must show Blocus, blank.
   let target = null

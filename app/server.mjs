@@ -89,6 +89,7 @@ export function readTarget(base, relativePath) {
 }
 
 let config = await readJson(configPath, {})
+const { version } = await readJson(fileURLToPath(new URL('../package.json', import.meta.url)), {})
 
 async function rootFolder() {
   if (!config.root) return null
@@ -852,7 +853,7 @@ const server = createServer(async (request, response) => {
     // The page carries its own icon; browsers still ask for this one.
     if (url.pathname === '/favicon.ico') return response.writeHead(204).end()
     // Lets a second launch check that the program on this port is Blocus before sending the student there.
-    if (request.method === 'GET' && url.pathname === '/api/qui') return json(response, { app: 'blocus' })
+    if (request.method === 'GET' && url.pathname === '/api/qui') return json(response, { app: 'blocus', version })
     if ((request.headers['x-blocus'] ?? url.searchParams.get('t')) !== token) throw new HttpError(403, 'Session expirée : recharge la page.')
     if (request.method === 'GET' && url.pathname === '/api/fichier') return await sendLocal(url, response)
     if (request.method === 'POST' && url.pathname === '/api/ia') return await askAI(request, response)
