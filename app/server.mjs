@@ -8,7 +8,7 @@ import { createReadStream, createWriteStream } from 'node:fs'
 import { access, constants, copyFile, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { homedir, tmpdir } from 'node:os'
-import { delimiter, dirname, extname, join, resolve, sep } from 'node:path'
+import { basename, delimiter, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -206,7 +206,7 @@ function browserCommands() {
     [env.PROGRAMFILES, 'BraveSoftware/Brave-Browser/Application/brave.exe'],
   ].filter(([base]) => base).map(([base, path]) => join(base, path))
   return {
-    linux: ['chromium', 'chromium-browser', 'google-chrome-stable', 'google-chrome', 'brave', 'brave-browser', 'microsoft-edge-stable'],
+    linux: ['google-chrome-stable', 'google-chrome', 'chromium', 'chromium-browser', 'brave-browser', 'brave', 'microsoft-edge-stable'],
     darwin: ['Google Chrome', 'Chromium', 'Microsoft Edge', 'Brave Browser'].map(name => `/Applications/${name}.app/Contents/MacOS/${name}`),
     win32: windows,
   }[process.platform] ?? []
@@ -215,11 +215,17 @@ function browserCommands() {
 let browser = null
 
 // The login browser starts only when a platform needs it, with its own profile so logins stay out of the everyday browser.
-async function loginBrowser(startUrl) {
-  if (browser) return browser
-  const profile = loginProfile
-  await mkdir(profile, { recursive: true, mode: 0o700 })
-  for (const command of browserCommands()) {
+// Two requests at once share one start.
+let starting = null
+const loginBrowser = startUrl => browser ?? (starting ??= startBrowser(startUrl).finally(() => { starting = null }))
+
+async function startBrowser(startUrl) {
+  for (const candidate of browserCommands()) {
+    const command = isAbsolute(candidate) ? candidate : await findCommand(candidate)
+    if (!command) continue
+    // A snap browser (Ubuntu's Chromium) may not write to hidden folders of the home folder: its profile goes in its own.
+    const profile = command.startsWith('/snap/bin/') ? join(homedir(), 'snap', basename(command), 'common', 'blocus-navigateur') : loginProfile
+    await mkdir(profile, { recursive: true, mode: 0o700 })
     const child = spawn(command, ['--remote-debugging-pipe', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${profile}`, startUrl],
       { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'] })
     let errors = ''
@@ -235,6 +241,9 @@ async function loginBrowser(startUrl) {
       if (browser === session) browser = null
       if (Date.now() - startedAt < 10_000) console.error(`Le navigateur de connexion s’est arrêté au démarrage (${command}) :\n${errors}`)
     })
+    // A browser can start and then die at once (sandbox, profile refused): only one that answers is kept, else try the next.
+    const ready = await Promise.race([session.call('Browser.getVersion').then(() => true, () => false), new Promise(done => child.once('exit', () => done(false)))])
+    if (!ready) { child.kill(); continue }
     browser = session
     return session
   }
@@ -382,7 +391,7 @@ const moodleSignedIn = async () => {
 
 async function moodleTab(origin) {
   const tab = { ...await platformTab(origin), origin }
-  if (!await inTab(tab, moodleSignedIn)) throw new LoginError(`Ta session sur ${new URL(origin).hostname} a expiré : reconnecte-toi dans la fenêtre Chrome ouverte par Blocus, puis réessaie.`)
+  if (!await inTab(tab, moodleSignedIn)) throw new LoginError(`Connecte-toi sur ${new URL(origin).hostname} dans la fenêtre Chrome ouverte par Blocus, puis réessaie.`)
   return tab
 }
 
@@ -539,7 +548,9 @@ const moodleCourses = async () => {
   })
   const [result] = await response.json()
   if (result.error) return { error: result.exception?.message ?? 'Moodle a refusé la demande' }
-  return { courses: result.data.courses.map(course => ({ name: course.fullname, short: course.shortname, url: course.viewurl })) }
+  // Moodle sends the names as HTML (« Class &#38; Conflict »): the student wants the text.
+  const text = html => new DOMParser().parseFromString(html ?? '', 'text/html').documentElement.textContent.trim()
+  return { courses: result.data.courses.map(course => ({ name: text(course.fullname), short: text(course.shortname), url: course.viewurl })) }
 }
 
 // ---------- HTTP server ----------
