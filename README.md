@@ -6,7 +6,7 @@
 Planificateur de blocus qui tourne sur ton PC et sur ton téléphone, même hors ligne. Il réunit :
 - tes examens et ce qu'il faut voir chaque jour ;
 - des fiches de révision avec quiz ;
-- les fichiers de tes cours Moodle, rangés au même endroit ;
+- les fichiers de tes cours et les anciens examens, cherchés en ligne et rangés au même endroit ;
 - une IA qui s'appuie sur tes slides.
 
 Tes données restent sur ton appareil : sur un ordinateur, dans un dossier que tu choisis. Il n'y a ni compte ni serveur en ligne.
@@ -141,7 +141,7 @@ Les PDF et les autres fichiers du cours ne sont pas dans l'export. Un ordinateur
 
 ### Ce qui change sur un téléphone
 
-- **Moodle** : la recherche, le téléchargement automatique et l'import de tes cours se font sur un ordinateur. Sur le téléphone, télécharge un fichier avec ton navigateur, puis ajoute-le au cours avec « Ajouter un fichier ». S'il porte le nom d'un fichier cité par tes fiches, les liens vers ses pages marchent.
+- **Moodle et sites de partage** : la connexion se fait dans une page de l'app, que tu fermes avec « Terminé ». Certains comptes (Google, par exemple) refusent de se connecter dans une app : dans ce cas, télécharge le fichier avec ton navigateur, puis ajoute-le au cours avec « Ajouter un fichier ». S'il porte le nom d'un fichier cité par tes fiches, les liens vers ses pages marchent.
 - **Fichiers** : les PDF (à la page citée), images et textes s'ouvrent dans Blocus ; un Word, un PowerPoint ou un son, dans une autre app.
 - **Exports et agenda** passent par le menu de partage du téléphone.
 - **Sauvegardes** : une par heure d'utilisation, comme sur l'ordinateur. Tu les retrouves dans Réglages → Sur ce téléphone.
@@ -156,10 +156,16 @@ Les PDF et les autres fichiers du cours ne sont pas dans l'export. Un ordinateur
   - La clé est gardée par le trousseau iOS ou l'Android Keystore. Si ce stockage ne marche pas, Blocus refuse la clé au lieu de la ranger ailleurs. Un bouton la supprime.
   - Les slides scannées ou manuscrites n'ont pas de texte à lire : envoie plutôt le fichier à ton app d'IA.
 
-## Moodle
+## Moodle et anciens examens
 
-- **Tout télécharger**, dans un cours : cherche les nouveaux fichiers sur la plateforme et te les propose. Il télécharge ensuite ce qui manque, sans jamais remplacer un fichier déjà présent.
+- **Tout télécharger**, dans un cours : cherche en ligne ce que tu n'as pas encore et te le propose. Il télécharge ensuite ce qui manque, sans jamais remplacer un fichier déjà présent.
 - **Importer mes cours depuis Moodle**, dans Réglages : ajoute tous les cours où tu es inscrit.
+- **Anciens examens et documents partagés**, dans Réglages : donne une seule fois l'adresse d'un site où les étudiants de ton école partagent leurs documents. Blocus y trouve la page de chaque cours d'après son code (« ABCD123 » est aussi « abcd-123 »).
+  - Les examens récents sont cochés d'avance (5 dernières années, à régler). Le reste est listé, et tu coches ce que tu veux.
+  - Seule l'année écrite dans le titre compte : un examen sans année n'est pas coché. Les titres viennent d'autres étudiants et peuvent se tromper.
+  - Un examen se range avec ceux que tu as déjà, dans le dossier du cours qui leur sert. S'il est identique à un fichier que tu as sous un autre nom, il n'est pas gardé en double.
+
+Blocus ne connaît aucun site d'avance : il part des adresses que tu donnes. Dans un cours (Modifier → Plateforme et sites du cours), tu peux mettre une page Moodle, la page d'un prof ou la page du cours sur un site de partage. Il lit les liens de fichiers d'une page ordinaire. Un site qui n'affiche ses fichiers que dans une visionneuse, ou les répartit sur plusieurs pages, ne sera lu qu'en partie.
 
 La connexion se fait dans une fenêtre de navigateur à part, avec ton propre compte. Tu tapes toi-même ton identifiant : Blocus ne le lit ni ne l'enregistre. Seule ta session reste dans le profil de ce navigateur, sur ton PC.
 
@@ -193,6 +199,7 @@ Une IA peut se tromper : vérifie ses réponses dans tes cours.
   - les plateformes et les sites de cours que tu ajoutes, quand tu cherches ou télécharges des fichiers ;
   - l'IA, quand tu cliques sur un bouton IA (sur un téléphone avec ta clé API : `api.anthropic.com`, et rien d'autre) ;
   - GitHub, pour les mises à jour (sur un ordinateur seulement). Blocus n'y envoie rien qui t'identifie, pas même un identifiant d'installation. GitHub voit seulement ton adresse IP, comme pour n'importe quel téléchargement.
+- **Tes connexions** à Moodle et aux sites de partage restent dans un navigateur à part (sur un ordinateur) ou dans l'app (sur un téléphone). Blocus ne voit jamais ton mot de passe.
 - **Sur un téléphone**, tout est dans l'espace privé de l'app. L'app ne demande aucune autorisation d'accès à tes photos ni à tes fichiers : tu choisis chaque image toi-même. Sur iPhone, elle demande l'appareil photo la première fois que tu prends une photo.
 - **Fiches Academy** : celles faites à partir de slides réservées aux inscrits ne sont jamais incluses dans « Partager mon programme ». Elles ne partent qu'avec « Exporter les fiches », si tu le choisis.
 
@@ -211,7 +218,7 @@ Une IA peut se tromper : vérifie ses réponses dans tes cours.
 
 - **L'AppImage ne démarre pas** (« Cannot mount AppImage », « fuse ») : installe FUSE 3 (voir [Linux](#linux)).
 - **« Le port 47635 est pris »** : un autre programme l'utilise. Ferme-le, ou lance Blocus avec `BLOCUS_PORT=47636` (par exemple).
-- **Moodle demande de se connecter** : connecte-toi dans la fenêtre de navigateur ouverte par Blocus, puis réessaie. Si aucune fenêtre ne s'ouvre, installe Chrome, Chromium, Edge ou Brave.
+- **Moodle ou un site de partage demande de se connecter** : connecte-toi dans la fenêtre de navigateur ouverte par Blocus, puis réessaie. Si aucune fenêtre ne s'ouvre, installe Chrome, Chromium, Edge ou Brave.
 - **Les boutons IA ouvrent le navigateur au lieu de répondre dans Blocus** : `claude` ou `codex` n'est pas trouvé, ou pas connecté. Lance-le une fois dans un terminal, puis relance Blocus.
 - **macOS ne propose pas « Ouvrir quand même »** : essaie d'abord d'ouvrir Blocus depuis Applications, puis retourne tout de suite dans Confidentialité et sécurité.
 - **« blocus.json est abîmé »** : dans ton dossier Blocus, remplace `blocus.json` par la copie la plus récente de `.blocus-sauvegardes` (dossier caché ; Cmd+Maj+. le montre sous macOS, Ctrl+H sous Linux), renommée `blocus.json`.
@@ -225,7 +232,7 @@ Il faut Node.js 22 ou plus récent.
 npm ci
 npm start        # l'app de bureau (Electron)
 npm run serve    # la même app dans ton navigateur, sans fenêtre
-npm test         # tests du serveur et des signatures de mise à jour
+npm test         # tests du serveur, de la recherche de fichiers (sous Linux, avec Chrome ou Chromium) et des signatures de mise à jour
 npm run dist     # construit le fichier de ton système dans dist/ (le .dmg demande un Mac)
 npm run smoke -- dist/blocus-linux-x64.AppImage   # la lance comme un nouvel utilisateur
 ```
@@ -269,7 +276,7 @@ L'app livre aussi des composants tiers, chacun sous sa propre licence, avec leur
 Blocus is an offline exam-season planner for students, built as a desktop app for Windows, macOS and Linux, with Android and iOS apps. It covers:
 - an exam calendar and a daily study plan;
 - revision sheets with quizzes and spaced review;
-- Moodle course file downloads with your own login;
+- course files from Moodle and past exams from the document-sharing site of your choice, with your own login;
 - optional AI help through your local Claude Code or Codex.
 
 The interface is in French. Download the Windows installer, the macOS disk image (Apple Silicon and Intel) or the Linux AppImage from [Releases](https://github.com/Kirato77/blocus/releases/latest). Your data stays in a folder on your computer.

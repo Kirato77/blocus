@@ -160,6 +160,31 @@
       await wait(2500)
       await shot('10-partage')
     },
+    // The made-up sites of scripts/fake-sites.mjs, where this phone is already logged in.
+    async 4() {
+      const exam = `Examen janvier ${new Date().getFullYear() - 1}`
+      await goTo('#/reglages', 'Anciens examens et documents partagés')
+      click('+ Ajouter une adresse')
+      fill('input[placeholder="https://…"]', 'https://localhost:8444')
+      await until(() => document.querySelector('#save-state').textContent === 'Enregistré', 'nothing says that it is saved')
+      await goTo('#/cours/ESSAI1', 'Tout télécharger')
+      click('Tout télécharger')
+      await sees('1 nouveau fichier trouvé en ligne', 60)
+      await sees(exam)
+      await shot('11-examens')
+      click('Ajouter la sélection et télécharger')
+      await until(() => window.blocusMobile.present('ESSAI1', `Anciens examens/${exam}.pdf`), 'the exam was not downloaded')
+      const Natif = registerPlugin('Natif')
+      const closed = Natif.showSite({ host: 'localhost' })
+      await wait(1500)
+      await shot('12-connexion')
+      await Natif.closeSite()
+      await closed
+      await goTo('#/reglages', 'Importer mes cours depuis Moodle')
+      fill('input[name="platform"]', 'https://localhost:8444')
+      click('Lister mes cours')
+      await sees('Arbres & graphes', 30)
+    },
   }
 
   window.addEventListener('load', async () => {

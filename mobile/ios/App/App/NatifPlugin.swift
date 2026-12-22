@@ -2,7 +2,7 @@ import Capacitor
 import Security
 import UIKit
 
-/// What the page cannot do by itself: atomic writes, a safe place for the API key, opening a file it cannot show.
+/// What the page cannot do by itself: atomic writes, a safe place for the API key, opening a file it cannot show, the student's sites.
 @objc(NatifPlugin)
 class NatifPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentInteractionControllerDelegate {
     let identifier = "NatifPlugin"
@@ -12,10 +12,15 @@ class NatifPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentInteractionControllerD
         CAPPluginMethod(name: "setKey", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getKey", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "removeKey", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "open", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "open", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "site", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "evaluate", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "showSite", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "closeSite", returnType: CAPPluginReturnPromise)
     ]
 
     private var preview: UIDocumentInteractionController?
+    private var opened: SiteController?
     private let item: [String: Any] = [
         kSecClass as String: kSecClassGenericPassword,
         kSecAttrService as String: "blocus",
@@ -78,5 +83,45 @@ class NatifPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentInteractionControllerD
 
     func documentInteractionControllerViewControllerForPreview(_ controller: UIDocumentInteractionController) -> UIViewController {
         bridge?.viewController ?? UIViewController()
+    }
+
+    /// Opens an address in the web view of the student's sites, and answers once it is loaded.
+    @objc func site(_ call: CAPPluginCall) {
+        guard let url = URL(string: call.getString("url") ?? ""), url.scheme == "https" else { return call.reject("adresse refusée") }
+        DispatchQueue.main.async {
+            guard let window = self.bridge?.viewController?.view.window else { return call.reject("écran absent") }
+            let site = self.opened ?? SiteController()
+            if self.opened == nil { site.attach(to: window) }
+            self.opened = site
+            site.load(url) { error in
+                if let error { call.reject(error) } else { call.resolve() }
+            }
+        }
+    }
+
+    /// Runs a script there; a text is given back, anything else counts as nothing.
+    @objc func evaluate(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let site = self.opened else { return call.resolve() }
+            site.web.evaluateJavaScript(call.getString("script") ?? "") { value, _ in
+                if let text = value as? String { call.resolve(["value": text]) } else { call.resolve() }
+            }
+        }
+    }
+
+    /// In front of the page, for the student to log in; answers when they are done.
+    @objc func showSite(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let site = self.opened, let parent = self.bridge?.viewController else { return call.reject("aucun site ouvert") }
+            site.show(host: call.getString("host") ?? "", from: parent) { call.resolve() }
+        }
+    }
+
+    @objc func closeSite(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            self.opened?.remove()
+            self.opened = nil
+            call.resolve()
+        }
     }
 }

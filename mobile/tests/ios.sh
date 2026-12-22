@@ -7,7 +7,13 @@ here="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$here/ecrans"
 xcrun simctl install booted "$app"
 essai="$(xcrun simctl get_app_container booted "$id" data)/Library/essai"
-for part in 1 2 3; do
+# The made-up sites that part 4 reads; the simulator trusts their certificate and shares this Mac's network.
+sites="$(mktemp -d)"
+node "$here/../../scripts/fake-sites.mjs" "$sites" 8444 ESSAI1 &
+trap 'kill %1' EXIT
+until [ -s "$sites/cert.pem" ]; do sleep 0.2; done
+xcrun simctl keychain booted add-root-cert "$sites/cert.pem"
+for part in 1 2 3 4; do
   [ "$part" = 3 ] && xcrun simctl ui booted appearance dark
   xcrun simctl launch booted "$id"
   for _ in $(seq 240); do

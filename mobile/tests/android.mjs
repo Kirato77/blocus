@@ -8,6 +8,7 @@ import { createServer } from 'node:https'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
+import { recent, startSites } from '../../scripts/fake-sites.mjs'
 import { desktopExport, slides } from './fixtures.mjs'
 
 const [apk] = process.argv.slice(2)
@@ -244,8 +245,9 @@ try {
 
   step('an answer in the page, from a stand-in')
   await new Promise(done => fake.listen(8443, done))
+  const sites = await startSites({ folder: certificates, code: 'ESSAI1', port: 8444 })
   kill()
-  shell(`echo '_ --ignore-certificate-errors --host-resolver-rules="MAP api.anthropic.com:443 10.0.2.2:8443"' > /data/local/tmp/webview-command-line; chmod 644 /data/local/tmp/webview-command-line`)
+  shell(`echo '_ --ignore-certificate-errors --host-resolver-rules="MAP api.anthropic.com:443 10.0.2.2:8443, MAP partage.example:443 10.0.2.2:8444, MAP ecole.example:443 10.0.2.2:8444"' > /data/local/tmp/webview-command-line; chmod 644 /data/local/tmp/webview-command-line`)
   await launch()
   await goTo('#/academy/ESSAI1/notion/arbre', 'Expliquer avec l’IA')
   await click('Expliquer avec l’IA')
@@ -259,6 +261,46 @@ try {
   assert.equal(asked[0].body.model, 'claude-sonnet-5-6')
   assert.ok(!('tools' in asked[0].body))
   assert.match(asked[0].body.messages[0].content, /<cours fichier="Chapitre 1\/arbres\.pdf">[\s\S]*\[page 2\][\s\S]*6 sommets/, 'the slides\' text did not go along')
+
+  step('past exams, from a site with a login')
+  await goTo('#/reglages', 'Anciens examens et documents partagés')
+  await page.evaluate(`[...document.querySelectorAll('section')].find(item => item.textContent.startsWith('Anciens examens')).querySelector('.btn').click(); true`)
+  await fill('input[placeholder="https://…"]', 'https://partage.example')
+  await saved()
+  await goTo('#/cours/ESSAI1', 'Tout télécharger')
+  await click('Tout télécharger')
+  // The native bar over the site: its button is not in the page.
+  const bar = () => shell('uiautomator dump /sdcard/ecran.xml > /dev/null; cat /sdcard/ecran.xml').match(/text="Terminé"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/i)?.slice(1).map(Number)
+  await until(bar, 'the login page did not come up')
+  await shot('16-connexion')
+  back()
+  await sees('Connecte-toi sur partage.example')
+  await click('Tout télécharger')
+  const [x1, y1, x2, y2] = await until(bar, 'the login page did not come up again')
+  sites.login()
+  shell('input', 'tap', String((x1 + x2) / 2), String((y1 + y2) / 2))
+  await sees('1 nouveau fichier trouvé en ligne')
+  await sees('Examens plus anciens ou sans année dans le titre · 2')
+  await shot('17-examens')
+  // The one of 2012 is already on the phone under another name.
+  await page.evaluate(`window.blocusMobile.addFiles(data.courses[0], [new File(['%PDF-1.4 2'], 'deja.pdf')]).then(() => {
+    [...document.querySelectorAll('.check-list label')].find(item => item.textContent.includes('juin 2012')).querySelector('input').click(); return true })`)
+  await click('Ajouter la sélection et télécharger')
+  await until(() => page.evaluate(`data.courses[0].files.some(file => file.title === 'Examen juin 2012' && file.path === 'deja.pdf')`), 'the exam already there was not recognised')
+  await until(() => files().includes(`ESSAI1/Anciens examens/Examen janvier ${recent}.pdf`), 'the exam was not downloaded')
+  assert.equal(shell('cat', `'/data/data/${id}/files/blocus/ESSAI1/Anciens examens/Examen janvier ${recent}.pdf'`), '%PDF-1.4 1')
+
+  step('Moodle, with its own login')
+  await goTo('#/reglages', 'Importer mes cours depuis Moodle')
+  await fill('input[name="platform"]', 'https://ecole.example')
+  await click('Lister mes cours')
+  await sees('Arbres & graphes')
+  await click('Ajouter la sélection')
+  await sees('Tout télécharger')
+  await click('Tout télécharger')
+  await sees('2 nouveaux fichiers trouvés en ligne')
+  await click('Ajouter la sélection et télécharger')
+  await until(() => files().includes('ARBRES/Semaine 1/slides 1.pdf') && files().includes('ARBRES/Semaine 1_Exercices_S1/tp1.pdf'), 'the Moodle files were not downloaded')
 
   step('the key is nowhere in clear')
   assert.equal(spawnSync('adb', ['shell', `grep -rl ${key} /data/data/${id} /sdcard/Android/data/${id} 2>/dev/null`], { encoding: 'utf8' }).stdout.trim(), '', 'the key is written in clear')
@@ -274,7 +316,7 @@ try {
   const [exported] = shell('ls', `/data/data/${id}/cache/partage`).trim().split('\n')
   const content = JSON.parse(shell('cat', `/data/data/${id}/cache/partage/${exported}`))
   assert.ok(content.images.ESSAI1['schemas/arbre.svg'] && content.data.courses[0].academyState.arbre.status === 'compris', 'the export is incomplete')
-  await shot('16-export')
+  await shot('18-export')
   back()
 
   step('dark, lying down, big text')
@@ -282,13 +324,13 @@ try {
   await until(() => page.evaluate('matchMedia("(prefers-color-scheme: dark)").matches'), 'the page did not turn dark')
   await goTo('#/academy/ESSAI1/notion/arbre', 'Arbre')
   await page.evaluate('scrollTo(0, 0); true')
-  await shot('17-sombre')
+  await shot('19-sombre')
   await goTo('#/calendrier', 'Lun.')
-  await shot('18-calendrier')
+  await shot('20-calendrier')
   shell('settings', 'put', 'system', 'accelerometer_rotation', '0')
   shell('settings', 'put', 'system', 'user_rotation', '1')
   await wait(1500)
-  await shot('19-paysage')
+  await shot('21-paysage')
   shell('settings', 'put', 'system', 'user_rotation', '0')
   assert.ok(await page.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'the page is wider than the screen')
   console.log('Android test OK')

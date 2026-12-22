@@ -37,7 +37,9 @@ await mkdir(join(www, 'pdfjs'), { recursive: true })
 await writeFile(join(www, 'index.html'), page)
 for (const name of ['blocus.js', 'blocus.css', 'ancien.html']) await cp(join(here, 'src', name), join(www, name))
 await writeFile(join(www, 'capacitor.js'), (await readFile(join(modules, '@capacitor', 'core', 'dist', 'capacitor.js'), 'utf8')).replace(/\n?\/\/# sourceMappingURL=.*$/m, ''))
-// « legacy » runs in older WebViews; .js, because phones do not all know the type of .mjs.
+// .js, because phones do not all know the type of .mjs.
+await cp(join(here, '..', 'app', 'sites.mjs'), join(www, 'sites.js'))
+// « legacy » runs in older WebViews.
 const pdf = join(modules, 'pdfjs-dist')
 await cp(join(pdf, 'legacy', 'build', 'pdf.min.mjs'), join(www, 'pdfjs', 'pdf.js'))
 await cp(join(pdf, 'legacy', 'build', 'pdf.worker.min.mjs'), join(www, 'pdfjs', 'pdf.worker.js'))

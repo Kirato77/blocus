@@ -486,7 +486,7 @@
     function normalize(value) {
       return {
         version: 2,
-        settings: { title: 'Blocus', subtitle: '', ...(value?.settings ?? {}) },
+        settings: { title: 'Blocus', subtitle: '', ...(value?.settings ?? {}), sites: list(value?.settings?.sites).filter(site => typeof site === 'string') },
         courses: list(value?.courses).filter(course => course && typeof course.code === 'string').map(course => ({
           ...blankCourse(), ...course,
           exams: list(course.exams).filter(Boolean), links: list(course.links).filter(Boolean), pages: list(course.pages).filter(page => typeof page === 'string'),
@@ -863,7 +863,7 @@
           ? (ui.editing === course.code ? renderEditor(course) : renderCourse(course))
           : h('section', { class: 'panel stack' },
             h('h2', {}, 'Aucun cours'),
-            h('p', { class: 'muted' }, 'Ajoute un cours à la main, ou importe ' + (mobile ? 'un export dans Réglages.' : 'tes cours depuis Moodle dans Réglages.'))))
+            h('p', { class: 'muted' }, 'Ajoute un cours à la main, ou importe ' + (mobile ? 'un export ou tes cours Moodle dans Réglages.' : 'tes cours depuis Moodle dans Réglages.'))))
     }
 
     function addCourse() {
@@ -899,7 +899,7 @@
           h('div', { class: 'actions' },
             h('button', { type: 'button', class: `btn${sheets ? ' primary' : ''}`, 'data-key': 'open-sheets', onclick: () => openSheets(course) },
               sheets ? `Fiches · ${understood}/${plural(sheets, 'notion')}` : 'Créer les fiches'),
-            !mobile && h('button', { type: 'button', class: `btn${sheets ? '' : ' primary'}`, disabled: download?.running, onclick: () => syncCourse(course) },
+            h('button', { type: 'button', class: `btn${sheets ? '' : ' primary'}`, disabled: download?.running, onclick: () => syncCourse(course) },
               download?.running ? 'Téléchargement…' : 'Tout télécharger'),
             h('button', { type: 'button', class: 'btn', onclick: () => planTasks([course]) }, 'Planifier mes tâches'),
             h('button', { type: 'button', class: 'btn', 'data-key': 'edit', onclick: () => update(() => { ui.editing = course.code }) }, 'Modifier'),
@@ -972,9 +972,7 @@
             mobile ? addFilesButton(course)
               : h('button', { type: 'button', class: 'link-btn small', onclick: () => api('POST', '/api/montrer', { code: course.code, path: '' }).catch(error => { statusLine.textContent = error.message }) }, 'Ouvrir le dossier'),
             h('button', { type: 'button', class: 'link-btn small', onclick: () => { delete localFiles[course.code]; render() } }, 'Actualiser'))),
-        mobile && h('p', { class: 'muted small' }, 'Moodle : la recherche et le téléchargement automatiques se font dans Blocus sur un ordinateur. Ici, télécharge un fichier avec ton navigateur, puis « Ajouter un fichier ».',
-          course.pages.filter(page => /^https?:/.test(page)).map(page => [' ', h('a', { href: page, target: '_blank', rel: 'noopener' }, 'Ouvrir la page du cours ↗')])),
-        !mobile && !state.files.length && h('p', { class: 'muted small' }, course.files.length || course.pages.length
+        !state.files.length && h('p', { class: 'muted small' }, course.files.length || course.pages.length
           ? 'Rien dans ton dossier pour ce cours : clique « Tout télécharger ».'
           : 'Ajoute l’adresse du cours sur ta plateforme (bouton Modifier), puis clique « Tout télécharger ».'),
         [...groups].sort(([a], [b]) => byName(a, b)).map(([group, files]) => h('details', { class: 'file-group' },
@@ -1011,14 +1009,7 @@
       return h('div', { class: 'download', role: 'status' },
         h('p', { id: `download-${course.code}` }, download.text),
         download.note && h('p', { class: 'muted' }, download.note),
-        download.found && h('div', {},
-          h('div', { class: 'check-list' }, download.found.map(file => h('label', {},
-            h('input', { type: 'checkbox', checked: download.selected.has(file.key),
-              onchange: event => { event.target.checked ? download.selected.add(file.key) : download.selected.delete(file.key) } }),
-            h('span', {}, file.title, h('small', {}, ` · ${file.path}`))))),
-          h('div', { class: 'actions' },
-            h('button', { type: 'button', class: 'btn primary', onclick: () => acceptFound(course) }, 'Ajouter la sélection et télécharger'),
-            h('span', { class: 'muted small' }, 'Les fichiers décochés ne seront plus proposés.'))),
+        download.found && !download.running && renderFound(course, download),
         download.unseen?.length > 0 && h('details', {},
           h('summary', { class: 'muted small' }, `${plural(download.unseen.length, 'fichier')} de ta liste n’${download.unseen.length > 1 ? 'apparaissent' : 'apparaît'} plus sur la plateforme`),
           h('p', { class: 'muted small' }, download.unseen.join(' · '))),
@@ -1030,6 +1021,22 @@
           download.retrySync ? 'Réessayer' : `Réessayer ${plural(download.retry.length, 'fichier')}`))
     }
 
+    function renderFound(course, download) {
+      const boxes = files => h('div', { class: 'check-list' }, files.map(file => h('label', {},
+        h('input', { type: 'checkbox', checked: download.selected.has(file.key),
+          onchange: event => { event.target.checked ? download.selected.add(file.key) : download.selected.delete(file.key) } }),
+        h('span', {}, file.title, h('small', {}, ` · ${file.site ?? file.path}`)))))
+      const others = download.found.filter(file => !download.proposed.has(file.key)).sort((a, b) => (b.year ?? 0) - (a.year ?? 0))
+      const more = (label, files) => files.length > 0 && h('details', {}, h('summary', { class: 'muted small' }, `${label} · ${files.length}`), boxes(files))
+      return h('div', {},
+        download.proposed.size > 0 && boxes(download.found.filter(file => download.proposed.has(file.key))),
+        more('Examens plus anciens ou sans année dans le titre', others.filter(file => file.exam)),
+        more('Autres documents partagés', others.filter(file => !file.exam)),
+        h('div', { class: 'actions' },
+          h('button', { type: 'button', class: 'btn primary', onclick: () => acceptFound(course) }, 'Ajouter la sélection et télécharger'),
+          download.proposed.size > 0 && h('span', { class: 'muted small' }, 'Les fichiers que tu décoches ne seront plus proposés.')))
+    }
+
     async function syncCourse(course) {
       const download = downloads[course.code] = { text: '', failures: [], running: true }
       if (!token) {
@@ -1037,17 +1044,22 @@
         return render()
       }
       await flush()
-      if (course.pages.length) {
-        download.text = 'Recherche des nouveaux fichiers sur la plateforme…'
+      if (course.pages.length || data.settings.sites.length) {
+        download.text = 'Recherche des nouveaux fichiers en ligne…'
         render()
         try {
           const { found, unseen, errors } = await api('POST', '/api/chercher', { code: course.code })
           download.unseen = unseen
           if (errors.length) download.note = `Nouveaux fichiers non vérifiés · ${errors.join(' · ')}`
           if (found.length) {
-            Object.assign(download, { running: false, found, selected: new Set(found.map(file => file.key)),
-              text: `${plural(found.length, 'nouveau fichier trouvé', 'nouveaux fichiers trouvés')} en ligne :` })
-            return render()
+            // From the teacher, everything; from other students, the recent exams.
+            const oldest = new Date().getFullYear() - examYears()
+            const proposed = found.filter(file => !file.site || (file.exam && file.year >= oldest)).map(file => file.key)
+            Object.assign(download, { found, proposed: new Set(proposed), selected: new Set(proposed) })
+            if (proposed.length) {
+              Object.assign(download, { running: false, text: `${plural(proposed.length, 'nouveau fichier trouvé', 'nouveaux fichiers trouvés')} en ligne :` })
+              return render()
+            }
           }
         } catch (error) {
           if (!error.status || [403, 409].includes(error.status)) {
@@ -1063,8 +1075,8 @@
     function acceptFound(course) {
       const download = downloads[course.code]
       for (const file of download.found) {
-        if (download.selected.has(file.key)) course.files.push({ title: file.title, path: file.path, url: file.url, source: file.source })
-        else course.ignored.push(file.key)
+        if (download.selected.has(file.key)) course.files.push({ title: file.title, path: file.path, url: file.url, source: file.source, ...(file.login && { login: true }) })
+        else if (download.proposed.has(file.key)) course.ignored.push(file.key)
       }
       download.found = null
       save()
@@ -1094,7 +1106,9 @@
         }
         say(`${position + 1} / ${files.length} · ${file.title}`)
         try {
-          const { state } = await api('POST', '/api/telecharger', { code: course.code, path: file.path })
+          const { state, path } = await api('POST', '/api/telecharger', { code: course.code, path: file.path })
+          // Already there under another name.
+          if (path) { file.path = path; save() }
           state === 'kept' ? kept++ : saved++
         } catch (error) {
           if (file.url || file.text) download.retry.push(file)
@@ -1123,15 +1137,18 @@
 
     // ---------- Course editor ----------
 
+    const rows = (items, make, blank, addLabel) => h('div', { class: 'grid-form' },
+      items.map((item, index) => h('div', { class: 'row' }, make(item, index),
+        h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retirer', onclick: () => update(() => items.splice(index, 1)) }, '×'))),
+      h('div', {}, h('button', { type: 'button', class: 'btn', onclick: () => update(() => items.push(blank())) }, addLabel)))
+    const addressRows = (addresses, placeholder) => rows(addresses, (address, index) => h('input', { type: 'url', value: address, placeholder, 'aria-label': 'Adresse',
+      oninput: event => { addresses[index] = event.target.value.trim(); save() } }), () => '', '+ Ajouter une adresse')
+
     function renderEditor(course) {
       const bind = (item, key, props = {}) => h('input', { type: 'text', value: item[key] ?? '',
         oninput: event => { item[key] = event.target.value; save() }, ...props })
       const area = (key, label, placeholder) => h('label', { class: 'field-label' }, label,
         h('textarea', { class: 'small', value: course[key] ?? '', placeholder, oninput: event => { course[key] = event.target.value; save() } }))
-      const rows = (items, make, blank, addLabel) => h('div', { class: 'grid-form' },
-        items.map((item, index) => h('div', { class: 'row' }, make(item, index),
-          h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retirer', onclick: () => update(() => items.splice(index, 1)) }, '×'))),
-        h('div', {}, h('button', { type: 'button', class: 'btn', onclick: () => update(() => items.push(blank())) }, addLabel)))
       const groupNames = [...new Set(course.links.map(link => link.group).filter(Boolean)), 'Liens du cours', 'Synthèses et annales', 'Slides']
       const rename = event => {
         const code = event.target.value.trim()
@@ -1170,9 +1187,8 @@
           ], () => ({ date: '', time: '', kind: 'Écrit', place: '' }), '+ Ajouter une date')),
         h('div', { class: 'stack', style: 'gap: 8px' },
           h('h3', {}, 'Plateforme et sites du cours'),
-          h('p', { class: 'muted small' }, 'Adresse de la page du cours sur Moodle (…/course/view.php?id=…) ou d’un site de prof. « Tout télécharger » y cherche les nouveaux fichiers' + (mobile ? ', dans Blocus sur un ordinateur.' : '.')),
-          rows(course.pages, (page, index) => h('input', { type: 'url', value: page, placeholder: 'https://…/course/view.php?id=…', 'aria-label': 'Adresse',
-            oninput: event => { course.pages[index] = event.target.value.trim(); save() } }), () => '', '+ Ajouter une adresse')),
+          h('p', { class: 'muted small' }, 'Adresse de la page du cours sur Moodle (…/course/view.php?id=…) d’un site de prof, ou de la page du cours sur un site de partage. « Tout télécharger » y cherche les nouveaux fichiers.'),
+          addressRows(course.pages, 'https://…/course/view.php?id=…')),
         h('div', { class: 'stack', style: 'gap: 10px' },
           area('material', 'À étudier', 'Chapitres, slides, séances au programme…'),
           area('rules', 'Consignes de l’examen', 'Livre ouvert ou fermé, durée, documents autorisés…'),
@@ -1217,7 +1233,8 @@
               h('div', { class: 'row', style: 'gap: 12px 18px' }, h('button', { type: 'button', class: 'btn', onclick: () => chooseRoot() }, 'Changer de dossier'),
                 h('button', { type: 'button', class: 'link-btn', onclick: () => chooseRoot({ typed: true }) }, 'Indiquer le chemin à la main'))]
             : h('p', { class: 'muted' }, 'Page ouverte hors de l’app : tes données restent dans ce navigateur. Lance l’app Blocus pour les ranger dans un dossier, télécharger et ouvrir tes fichiers.')),
-        token && !mobile && renderMoodleImport(),
+        token && renderMoodleImport(),
+        token && renderSites(),
         h('section', { class: 'panel stack' },
           h('h2', {}, 'Mes données'),
           h('div', { class: 'actions' },
@@ -1247,7 +1264,7 @@
           h('li', {}, 'Sur l’ordinateur : Réglages → Exporter, puis envoie-toi le fichier (Drive, e-mail, câble…).'),
           h('li', {}, 'Ici : Mes données → Importer. Fiches, progression, tâches et images arrivent avec.'),
           h('li', {}, 'Pour le retour, fais l’inverse : Exporter ici, Importer sur l’ordinateur.')),
-        h('p', { class: 'muted small' }, 'Les PDF et les autres fichiers du cours ne sont pas dans l’export : ajoute-les depuis la page du cours. La recherche de fichiers sur Moodle et l’import de tes cours Moodle se font sur un ordinateur, car la connexion à ta plateforme s’y fait dans un navigateur séparé.'),
+        h('p', { class: 'muted small' }, 'Les PDF et les autres fichiers du cours ne sont pas dans l’export : reprends-les en ligne avec « Tout télécharger », ou ajoute-les depuis la page du cours.'),
         h('p', { class: 'muted small' }, 'Tes données sont dans l’espace privé de l’app : la désinstaller les efface. Exporte-les avant.'),
         h('div', {}, h('button', { type: 'button', class: 'btn', onclick: chooseBackup }, 'Restaurer une copie de sauvegarde')))
     }
@@ -1314,13 +1331,24 @@
             : 'Page ouverte hors de l’app : chaque bouton IA ouvre ton IA web avec le prompt prêt.'))
     }
 
+    const number = (key, label, value, min, max) => h('label', { class: 'field-label', style: 'flex: 0 1 180px' }, label,
+      h('input', { type: 'number', min, max, step: 1, value, onchange: event => {
+        const next = Math.round(Number(event.target.value))
+        update(() => { data.settings[key] = Number.isFinite(next) ? Math.min(max, Math.max(min, next)) : undefined })
+      } }))
+
+    // Sites where students share exams and summaries: one address serves all the courses.
+    const examYears = () => data.settings.examYears ?? 5
+    function renderSites() {
+      return h('section', { class: 'panel stack' },
+        h('h2', {}, 'Anciens examens et documents partagés'),
+        h('p', { class: 'muted small' }, 'Adresse d’un site où les étudiants de ton école partagent leurs documents. « Tout télécharger » y trouve la page de chaque cours d’après son code, coche les examens récents et te laisse choisir le reste. Si le site demande un compte, tu te connectes toi-même dans la fenêtre qui s’ouvre.'),
+        addressRows(data.settings.sites, 'https://…'),
+        h('div', { class: 'row' }, number('examYears', 'Ancienneté max. (années)', examYears(), 1, 30)))
+    }
+
     function renderPlanSettings() {
       const rate = minutesPerSheet()
-      const number = (key, label, value, min, max) => h('label', { class: 'field-label', style: 'flex: 0 1 180px' }, label,
-        h('input', { type: 'number', min, max, step: 1, value, onchange: event => {
-          const next = Math.round(Number(event.target.value))
-          update(() => { data.settings[key] = Number.isFinite(next) ? Math.min(max, Math.max(min, next)) : undefined })
-        } }))
       return h('section', { class: 'panel stack' },
         h('h2', {}, 'Plan de révision'),
         h('p', { class: 'muted small' }, 'Le plan répartit les fiches jusqu’à la veille de chaque examen. Ajuste le temps qu’une fiche te prend vraiment : le rythme quotidien se recalcule aussitôt.'),
@@ -1354,7 +1382,7 @@
       const existing = new Set(data.courses.flatMap(course => course.pages))
       return h('section', { class: 'panel stack' },
         h('h2', {}, 'Importer mes cours depuis Moodle'),
-        h('p', { class: 'muted small' }, 'Adresse de ta plateforme Moodle. Une fenêtre de navigateur s’ouvre pour te connecter la première fois.'),
+        h('p', { class: 'muted small' }, 'Adresse de ta plateforme Moodle. Une fenêtre s’ouvre pour te connecter la première fois.'),
         h('form', { class: 'add-task', onsubmit: async event => {
           event.preventDefault()
           state.url = event.target.elements.platform.value.trim()
@@ -1476,7 +1504,7 @@
           : [h('p', { class: 'muted' }, 'Par quoi veux-tu commencer ?'),
             mobile && h('p', {}, 'Tu utilises déjà Blocus sur un ordinateur ? Là-bas, va dans Réglages → Exporter, envoie-toi le fichier, puis importe-le ici. Les deux ne se synchronisent pas ensuite.'),
             choice('Importer un fichier', mobile ? 'Ton export Blocus (fiches, progression et images), ou un programme partagé par un ami.' : 'Un export Blocus fait sur un autre appareil, ou un programme partagé par un ami.', () => document.querySelector('#import-file').click()),
-            choice('Commencer avec un planning vide', token && !mobile ? 'Ajoute tes cours à la main ou importe-les depuis Moodle.' : 'Ajoute tes cours à la main.', () => start(normalize({})))]))
+            choice('Commencer avec un planning vide', token ? 'Ajoute tes cours à la main ou importe-les depuis Moodle.' : 'Ajoute tes cours à la main.', () => start(normalize({})))]))
     }
 
     function setHeader() {
@@ -2276,11 +2304,11 @@
       return [`Je révise le cours ${course.code} « ${course.title} »${examLabel(course)}. ${local ? 'Le texte des fichiers du cours suit, entre balises <cours>, avec les numéros de page.' : 'Je te joins les slides d’un chapitre.'}`,
         course.material && `Matière de l’examen : ${course.material}`,
         chapter && `Mets toutes les fiches dans le chapitre « ${chapter} ».`,
-        existing.length > 0 && `Fiches déjà écrites pour ce cours (ne les refais pas) : ${existing.slice(0, 200).join(' ; ')}`,
+        existing.length > 0 && `Fiches déjà écrites pour ce cours, avec leur identifiant entre crochets (ne les refais pas ; cite ces identifiants dans « concepts » quand un exercice s’en sert) : ${existing.slice(0, 200).join(' ; ')}`,
         local && 'Dans « sources », reprends exactement le chemin donné dans fichier="…" et le numéro de [page N] où la notion apparaît.',
         course.rules && `Consignes de l’examen : ${course.rules}`,
         'Construis des fiches de révision pour l’application Blocus :',
-        '- une fiche par notion importante, dans l’ordre du cours, en français simple ;\n- « summary » : l’idée en deux ou trois phrases ; « intuition » : une image ou une analogie ; « formal » : la définition ou le théorème exact ; « example » : un exemple pas à pas ; « pitfalls » : les erreurs classiques, en liste « - » ;\n- deux ou trois questions de rappel par fiche, avec une réponse courte ;\n- les démonstrations à connaître et des exercices types, découpés en étapes courtes ;\n- dans « sources », le nom du fichier et la page de la slide où la notion apparaît ;\n- écris les formules en texte simple (∀, ∃, ≡, ≤, ∑, √, n!, C(n,k)) entre `accents graves`, sans LaTeX.',
+        '- une fiche par notion importante, dans l’ordre du cours, en français simple ;\n- « summary » : l’idée en deux ou trois phrases ; « intuition » : une image ou une analogie ; « formal » : la définition ou le théorème exact ; « example » : un exemple pas à pas ; « pitfalls » : les erreurs classiques, en liste « - » ;\n- deux ou trois questions de rappel par fiche, avec une réponse courte ;\n- les démonstrations à connaître et des exercices types, découpés en étapes courtes ;\n- si un fichier est un ancien examen ou une série d’exercices : un exercice par question (« kind » : « examen » pour un examen), avec l’énoncé complet et la solution en étapes, sans nouvelle notion ; si une formule est abîmée dans le texte reçu, signale-le dans l’énoncé au lieu de deviner ;\n- dans « sources », le nom du fichier et la page de la slide où la notion apparaît ;\n- écris les formules en texte simple (∀, ∃, ≡, ≤, ∑, √, n!, C(n,k)) entre `accents graves`, sans LaTeX.',
         'Vérifie chaque énoncé avec le cours : une erreur dans une fiche coûte cher à l’examen. Réponds UNIQUEMENT avec un bloc ```json au format suivant :',
         JSON.stringify(schema, null, 1)].filter(Boolean).join('\n\n')
     }
@@ -2974,7 +3002,7 @@
       const generate = () => tutor(key, {
         course, raw: true, long: true, ask: 'Écris les fiches de ces fichiers.',
         system: `${tutorRules(course)}\nTu écris des fiches de révision pour Blocus et tu réponds UNIQUEMENT avec un bloc de code json, sans texte autour.`,
-        context: generatePrompt(course, { local: true, chapter: chosen.chapter.trim(), existing: [...known] }),
+        context: generatePrompt(course, { local: true, chapter: chosen.chapter.trim(), existing: [...course.academy.concepts, ...course.academy.exercises].map(item => `${item.title} [${item.id}]`) }),
         sources: [...chosen.files].map(path => ({ path })),
         onDone: (session, answer) => {
           try { session.parsed = parseAcademy(answer.text) } catch { answer.error = 'L’IA n’a pas renvoyé des fiches lisibles. Réessaie avec moins de fichiers à la fois.' }
@@ -2983,7 +3011,7 @@
       const busy = Boolean(aiSessions.get(key)?.controller)
       return h('div', { class: 'stack', style: 'gap: 10px' },
         h('h3', {}, 'Avec l’IA, à partir des fichiers du cours'),
-        h('p', { class: 'muted small' }, `${tool.label} lit le texte des fichiers choisis et écrit les fiches (notions, questions, démonstrations, exercices, pages citées). Un chapitre à la fois donne de meilleures fiches ; compte une à trois minutes. Les slides manuscrites ou scannées se lisent mal.`),
+        h('p', { class: 'muted small' }, `${tool.label} lit le texte des fichiers choisis et écrit les fiches (notions, questions, démonstrations, exercices, pages citées). Un chapitre à la fois donne de meilleures fiches ; compte une à trois minutes. Avec un ancien examen, tu obtiens un exercice corrigé par question. Les slides manuscrites ou scannées se lisent mal.`),
         !token ? null : !state || state.loading ? h('p', { class: 'muted small' }, 'Lecture de ton dossier…')
           : !files.length ? h('p', { class: 'muted small' }, aiInfo.pdf ? `Aucun fichier lisible pour ce cours : ${mobile ? 'ajoute' : 'télécharge'} d’abord les fichiers (page du cours).` : 'Pour lire les PDF, installe pdftotext (paquet poppler) puis relance Blocus.')
             : h('div', { class: 'check-list' }, files.map(file => h('label', {},
@@ -3016,10 +3044,6 @@
         h('input', { type: 'text', value: item[key] ?? '', oninput: event => { item[key] = event.target.value; save() }, ...props }))
       const area = (target, key, label, placeholder) => h('div', { class: 'field-label' }, h('span', { 'aria-hidden': 'true' }, label),
         pictureField(course, h('textarea', { class: 'small', value: target[key] ?? '', placeholder, 'aria-label': label, oninput: event => { target[key] = event.target.value; save() } })))
-      const rows = (entries, make, blank, addLabel) => h('div', { class: 'grid-form' },
-        entries.map((entry, index) => h('div', { class: 'row' }, make(entry, index),
-          h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Retirer', onclick: () => update(() => entries.splice(index, 1)) }, '×'))),
-        h('div', {}, h('button', { type: 'button', class: 'btn', onclick: () => update(() => entries.push(blank())) }, addLabel)))
       const paths = [...new Set([...course.files.map(file => file.path), ...(localFiles[course.code]?.files ?? []).map(file => file.path)])]
       if (token && !localFiles[course.code]) loadLocal(course.code)
       return h('section', { class: 'panel stack', ...color(course) },

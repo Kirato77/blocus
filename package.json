@@ -15,7 +15,7 @@
   "scripts": {
     "start": "electron .",
     "serve": "node app/server.mjs",
-    "test": "node app/server.mjs --test && node scripts/update-test.mjs",
+    "test": "node app/server.mjs --test && node scripts/sites-test.mjs && node scripts/update-test.mjs",
     "dist": "electron-builder --publish never",
     "smoke": "node scripts/smoke.mjs"
   },

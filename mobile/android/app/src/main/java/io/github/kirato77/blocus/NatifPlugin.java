@@ -7,6 +7,7 @@ import android.net.Uri;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
+import android.view.ViewGroup;
 import android.webkit.MimeTypeMap;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.JSObject;
@@ -23,8 +24,10 @@ import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
+import org.json.JSONException;
+import org.json.JSONTokener;
 
-/** What the page cannot do by itself: atomic writes, a safe place for the API key, opening a file in another app. */
+/** What the page cannot do by itself: atomic writes, a safe place for the API key, opening a file in another app, the student's sites. */
 @CapacitorPlugin(name = "Natif")
 public class NatifPlugin extends Plugin {
 
@@ -127,6 +130,67 @@ public class NatifPlugin extends Plugin {
         } catch (Exception error) {
             call.reject(String.valueOf(error.getMessage()), error);
         }
+    }
+
+    private SitePanel site;
+
+    /** Opens an address in the web view of the student's sites, and answers once it is loaded. */
+    @PluginMethod
+    public void site(PluginCall call) {
+        String url = call.getString("url", "");
+        if (!url.startsWith("https://")) {
+            call.reject("adresse refusée");
+            return;
+        }
+        getActivity().runOnUiThread(() -> {
+            if (site == null) site = new SitePanel(getActivity(), (ViewGroup) getBridge().getWebView().getParent(), this::removeSite);
+            site.load(url, error -> {
+                if (error == null) call.resolve();
+                else call.reject(error);
+            });
+        });
+    }
+
+    /** Runs a script there; a text is given back, anything else counts as nothing. */
+    @PluginMethod
+    public void evaluate(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            if (site == null) {
+                call.resolve();
+                return;
+            }
+            site.web.evaluateJavascript(call.getString("script", ""), answer -> {
+                JSObject result = new JSObject();
+                try {
+                    if (new JSONTokener(answer).nextValue() instanceof String text) result.put("value", text);
+                } catch (JSONException error) {
+                    // Not a text.
+                }
+                call.resolve(result);
+            });
+        });
+    }
+
+    /** In front of the page, for the student to log in; answers when they are done. */
+    @PluginMethod
+    public void showSite(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            if (site == null) call.reject("aucun site ouvert");
+            else site.show(call.getString("host", ""), call::resolve);
+        });
+    }
+
+    @PluginMethod
+    public void closeSite(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            removeSite();
+            call.resolve();
+        });
+    }
+
+    private void removeSite() {
+        if (site != null) site.remove();
+        site = null;
     }
 
     private File file(PluginCall call) {

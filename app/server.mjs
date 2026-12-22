@@ -13,6 +13,7 @@ import { createInterface } from 'node:readline'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { fileURLToPath } from 'node:url'
+import { enrolledCourses, fileKey, findFiles } from './sites.mjs'
 
 // The executable carries the page; from the sources it sits next to this file.
 const readPage = () => readFile(join(dirname(fileURLToPath(import.meta.url)), 'index.html'), 'utf8')
@@ -284,18 +285,25 @@ async function startBrowser(startUrl) {
   throw new HttpError(503, 'Il faut Chrome, Chromium, Edge ou Brave pour se connecter aux plateformes (ou CHROME=/chemin/vers/le/navigateur).')
 }
 
-async function platformTab(origin) {
-  const session = await loginBrowser(`${origin}/my/`)
-  const hostname = new URL(origin).hostname
-  const { targetInfos } = await session.call('Target.getTargets')
-  const target = targetInfos.find(info => info.type === 'page' && URL.canParse(info.url) && new URL(info.url).hostname === hostname)
-  if (!target) {
+const loginRequest = hostname => new LoginError(`Connecte-toi sur ${hostname} dans la fenêtre Chrome ouverte par Blocus, puis réessaie.`)
+
+// The student's tab on that site, opened at this address if there is none yet.
+async function platformTab(startUrl) {
+  const session = await loginBrowser(startUrl)
+  const { hostname, origin } = new URL(startUrl)
+  let target
+  for (let attempt = 0; !target; attempt++) {
+    const { targetInfos } = await session.call('Target.getTargets')
+    target = targetInfos.find(info => info.type === 'page' && URL.canParse(info.url) && new URL(info.url).hostname === hostname)
+    if (target) break
     // On a Mac the browser keeps running once its windows are closed: with no page left, open one again.
     if (!session.opened.has(hostname) || !targetInfos.some(info => info.type === 'page')) {
       session.opened.add(hostname)
-      await session.call('Target.createTarget', { url: `${origin}/my/` })
+      await session.call('Target.createTarget', { url: startUrl })
     }
-    throw new LoginError(`Connecte-toi sur ${hostname} dans la fenêtre Chrome ouverte par Blocus, puis réessaie.`)
+    // Sent to a login page on another site, or still loading.
+    if (attempt === 16) throw loginRequest(hostname)
+    await new Promise(done => setTimeout(done, 500))
   }
   session.opened.delete(hostname)
   if (!session.attached.has(target.targetId)) {
@@ -303,7 +311,7 @@ async function platformTab(origin) {
     const { frameTree } = await session.call('Page.getFrameTree', {}, sessionId)
     session.attached.set(target.targetId, { sessionId, frameId: frameTree.frame.id })
   }
-  return { call: session.call, ...session.attached.get(target.targetId) }
+  return { call: session.call, origin, ...session.attached.get(target.targetId) }
 }
 
 async function inTab(tab, source, ...args) {
@@ -313,22 +321,35 @@ async function inTab(tab, source, ...args) {
     const { result } = await tab.call('Runtime.evaluate', { expression: 'document.readyState === "complete" && location.origin', returnByValue: true }, tab.sessionId)
       .catch(error => { if (/execution context/i.test(error.message)) return { result: {} }; throw error })
     if (result.value === tab.origin) break
-    if (attempt === 40) throw new LoginError(`Connecte-toi sur ${new URL(tab.origin).hostname} dans la fenêtre Chrome ouverte par Blocus, puis réessaie.`)
+    if (attempt === 40) throw loginRequest(new URL(tab.origin).hostname)
     await new Promise(done => setTimeout(done, 500))
   }
   const { result, exceptionDetails } = await tab.call('Runtime.evaluate', {
     expression: `(${source})(...${JSON.stringify(args)})`, awaitPromise: true, returnByValue: true,
   }, tab.sessionId)
   if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? 'Erreur dans la page de la plateforme')
-  if (result.value?.login) throw new LoginError(`Connecte-toi sur ${new URL(tab.origin).hostname} dans la fenêtre Chrome ouverte par Blocus, puis réessaie.`)
+  if (result.value?.login) throw loginRequest(new URL(tab.origin).hostname)
   return result.value
 }
 
-// A file behind a platform login: Moodle links go through the logged-in tab, anything else is fetched directly.
+// What app/sites.mjs needs from a computer.
+const web = {
+  safeName, allowed: allowedExtensions,
+  read: async href => {
+    const response = await fetch(href, { signal: AbortSignal.timeout(30_000) })
+    return { status: response.status, url: response.url, html: await response.text() }
+  },
+  open: async href => {
+    const tab = await platformTab(href)
+    return (action, ...args) => inTab(tab, action, ...args)
+  },
+}
+
+// A file behind a login goes through the logged-in tab: Moodle's, and those found there (`login`). Others are fetched directly.
 const needsLogin = url => /\/pluginfile\.php\/|\/mod\/[a-z]+\/view\.php|\/webservice\//.test(url.pathname)
 
-async function* platformBytes(url) {
-  const tab = await platformTab(url.origin)
+async function* platformBytes(url, page) {
+  const tab = await platformTab(page)
   const { resource } = await tab.call('Network.loadNetworkResource', {
     frameId: tab.frameId, url: url.href, options: { disableCache: false, includeCredentials: true },
   }, tab.sessionId)
@@ -372,7 +393,8 @@ async function* bytes(file) {
     const url = new URL(candidate)
     if (url.protocol !== 'https:') throw new HttpError(400, 'Lien de téléchargement non HTTPS')
     try {
-      yield* needsLogin(url) ? platformBytes(url) : publicBytes(url)
+      const page = needsLogin(url) ? `${url.origin}/my/` : file.login && (source?.origin === url.origin ? source.href : url.origin)
+      yield* page ? platformBytes(url, page) : publicBytes(url)
       return
     } catch (error) {
       if (error.status !== 404 || index === candidates.length - 1) throw error
@@ -381,10 +403,17 @@ async function* bytes(file) {
   throw new HttpError(422, 'Pas de lien direct : ouvre la source.')
 }
 
+async function sameFile(folder, wanted) {
+  const content = await readFile(wanted)
+  for (const { path, size } of await listFiles(folder)) {
+    if (size === content.length && content.equals(await readFile(join(folder, path)))) return path
+  }
+}
+
 async function saveFile(root, code, file) {
   const target = writeTarget(courseFolder(root, code), file.path)
   const existing = await stat(target).catch(() => null)
-  if (existing?.size) return 'kept'
+  if (existing?.size) return { state: 'kept' }
   await mkdir(dirname(target), { recursive: true })
   const part = target + '.part'
   const chunks = bytes(file)
@@ -396,198 +425,19 @@ async function saveFile(root, code, file) {
       throw new HttpError(502, `Le fichier reçu n’est pas un ${extname(target).slice(1).toUpperCase()}`)
     }
     await pipeline(Readable.from((async function* () { yield first.value; yield* chunks })()), createWriteStream(part))
+    // Students often share what the course already gave, under another name: the copy at hand is enough.
+    const twin = file.login && await sameFile(courseFolder(root, code), part)
+    if (twin) {
+      await rm(part)
+      return { state: 'kept', path: twin }
+    }
     await rename(part, target)
-    return 'saved'
+    return { state: 'saved' }
   } catch (error) {
     await chunks.return?.()
     await rm(part, { force: true })
     throw error
   }
-}
-
-// ---------- Finding new files ----------
-
-export function fileKey(link) {
-  if (!link || !URL.canParse(link)) return null
-  const url = new URL(link)
-  const activity = url.pathname.match(/\/mod\/([a-z]+)\/view\.php$/)
-  if (activity && url.searchParams.get('id')) return `${url.host}/${activity[1]}/${url.searchParams.get('id')}`
-  let path = url.pathname
-  try { path = decodeURIComponent(path) } catch {}
-  // The revision number after content/ changes when a teacher edits the activity, not the file.
-  return `${url.host}${path.replace(/\/(mod_folder|mod_resource)\/content\/\d+\//, '/$1/content/')}`.normalize('NFC')
-}
-
-// Runs inside the platform tab. Moodle quietly signs visitors in as guest once their session expires.
-const moodleSignedIn = async () => {
-  const response = await fetch('/my/', { credentials: 'include' })
-  const body = (await response.text()).match(/<body[^>]*class="([^"]*)"/)?.[1] ?? ''
-  // Guests and expired sessions are sent from /my/ to the login or home page.
-  return new URL(response.url).pathname.startsWith('/my') && !/\b(userguest|notloggedin)\b/.test(body)
-}
-
-async function moodleTab(origin) {
-  const tab = { ...await platformTab(origin), origin }
-  if (!await inTab(tab, moodleSignedIn)) throw new LoginError(`Connecte-toi sur ${new URL(origin).hostname} dans la fenêtre Chrome ouverte par Blocus, puis réessaie.`)
-  return tab
-}
-
-// Runs inside the logged-in platform tab: lists the files and folders of a Moodle course.
-const moodleCourse = async courseId => {
-  const get = async path => {
-    const response = await fetch(path, { credentials: 'include' })
-    const url = new URL(response.url)
-    if (url.origin !== location.origin || /\/login\/|\/auth\//.test(url.pathname)) return { login: true }
-    if (url.pathname.startsWith('/enrol/')) return { enrol: true }
-    return { ok: response.ok, html: await response.text() }
-  }
-  const nameOf = link => {
-    const holder = (link.querySelector('.instancename') ?? link).cloneNode(true)
-    holder.querySelectorAll('.accesshide, .sr-only').forEach(node => node.remove())
-    return holder.textContent.replace(/\s+/g, ' ').trim()
-  }
-  const items = new Map()
-  const collect = (doc, sectionOf) => {
-    for (const link of doc.querySelectorAll('a[href*="/mod/resource/view.php"], a[href*="/mod/folder/view.php"]')) {
-      const url = new URL(link.href, location.href)
-      const kind = url.pathname.includes('/mod/folder/') ? 'folder' : 'resource'
-      const id = url.searchParams.get('id')
-      if (id && !items.has(kind + id)) items.set(kind + id, { kind, id, name: nameOf(link), section: sectionOf(link) })
-    }
-  }
-  const index = await get(`/course/resources.php?id=${courseId}`)
-  if (index.login || index.enrol) return index
-  if (index.ok) {
-    let section = ''
-    const doc = new DOMParser().parseFromString(index.html, 'text/html')
-    for (const row of doc.querySelectorAll('table tr')) {
-      const first = row.querySelector('td')?.textContent.replace(/\s+/g, ' ').trim()
-      if (first) section = first
-      collect(row, () => section)
-    }
-  }
-  // Some course formats hide activities from the resources index: the course page fills the gaps.
-  const course = await get(`/course/view.php?id=${courseId}`)
-  if (course.login || course.enrol) return course
-  const doc = new DOMParser().parseFromString(course.html, 'text/html')
-  collect(doc, link => link.closest('[data-sectionname]')?.dataset.sectionname
-    ?? link.closest('li.section')?.querySelector('.sectionname, h3')?.textContent.replace(/\s+/g, ' ').trim() ?? '')
-  return { items: [...items.values()] }
-}
-
-// Runs inside the platform tab: where each Moodle file activity really points.
-const moodleResources = async ids => Promise.all(ids.map(async id => {
-  const response = await fetch(`/mod/resource/view.php?id=${id}&redirect=1`, { method: 'HEAD', credentials: 'include' })
-  return { id, url: response.url, type: response.headers.get('content-type') ?? '' }
-}))
-
-// Runs inside the platform tab: the files inside a Moodle folder activity.
-const moodleFolder = async id => {
-  const response = await fetch(`/mod/folder/view.php?id=${id}`, { credentials: 'include' })
-  const doc = new DOMParser().parseFromString(await response.text(), 'text/html')
-  return [...doc.querySelectorAll('a[href*="/pluginfile.php/"]')].map(link => {
-    const url = new URL(link.href, location.href)
-    url.search = ''
-    return url.href
-  }).filter((href, index, all) => all.indexOf(href) === index)
-}
-
-const fileNameOf = href => {
-  const last = new URL(href).pathname.split('/').pop()
-  try { return decodeURIComponent(last) } catch { return last }
-}
-
-async function findFiles(course) {
-  const known = new Set([...(course.files ?? []).flatMap(file => [fileKey(file.url), fileKey(file.source)]), ...(course.ignored ?? [])].filter(Boolean))
-  const usedPaths = new Set((course.files ?? []).map(file => file.path))
-  const found = []
-  const seen = new Set()
-  const add = (key, title, url, source, folder, name) => {
-    if (!key || seen.has(key)) return
-    seen.add(key)
-    if (known.has(key) || !allowedExtensions.has(extname(name).toLowerCase())) return
-    let path = [folder, name].filter(Boolean).map(safeName).join('/')
-    for (let n = 2; usedPaths.has(path); n++) path = path.replace(/(\.[^.]+)?$/, ` (${n})$1`)
-    usedPaths.add(path)
-    found.push({ key, title, url, source, path, folder })
-  }
-  const errors = []
-  const scanned = new Set()
-  for (const page of course.pages ?? []) {
-    if (!URL.canParse(page)) continue
-    const url = new URL(page)
-    if (url.protocol !== 'https:') continue
-    try {
-      await findOnPage(url, page, { known, seen, add, scanned })
-    } catch (error) {
-      if (!(error instanceof HttpError)) console.error(error)
-      errors.push(`${url.host} : ${error.message}`)
-    }
-  }
-  const unseen = (course.files ?? []).filter(file => {
-    const key = fileKey(file.source)
-    // Only judged on platforms that were actually read this time.
-    return key && /\/resource\/\d+$/.test(key) && scanned.has(key.split('/')[0]) && !seen.has(key)
-  }).map(file => file.title)
-  return { found, unseen, errors }
-}
-
-async function findOnPage(url, page, { known, seen, add, scanned }) {
-  const courseId = url.pathname.endsWith('/course/view.php') && url.searchParams.get('id')
-  if (courseId) {
-    const tab = await moodleTab(url.origin)
-    const { items, enrol } = await inTab(tab, moodleCourse, courseId)
-    if (enrol) throw new HttpError(422, 'tu n’es pas inscrit à ce cours sur la plateforme (vérifie l’adresse : chaque année a son propre cours).')
-    scanned.add(url.host)
-    const resources = items.filter(item => item.kind === 'resource')
-    const unknown = resources.filter(item => !known.has(`${url.host}/resource/${item.id}`))
-    const targets = unknown.length ? await inTab(tab, moodleResources, unknown.map(item => item.id)) : []
-    for (const item of resources) seen.add(`${url.host}/resource/${item.id}`)
-    for (const item of unknown) {
-      const target = targets.find(result => result.id === item.id)
-      if (!target?.url.includes('/pluginfile.php/')) continue
-      const name = fileNameOf(target.url)
-      const view = `${url.origin}/mod/resource/view.php?id=${item.id}`
-      seen.delete(`${url.host}/resource/${item.id}`)
-      add(`${url.host}/resource/${item.id}`, item.name || name, `${view}&redirect=1`, view, item.section, name)
-    }
-    for (const item of items.filter(entry => entry.kind === 'folder')) {
-      for (const href of await inTab(tab, moodleFolder, item.id)) {
-        const inner = href.split('/mod_folder/content/')[1]?.split('/').slice(1) ?? [fileNameOf(href)]
-        let name = inner.pop() ?? fileNameOf(href)
-        try { name = decodeURIComponent(name) } catch {}
-        const subfolders = inner.map(part => { try { return decodeURIComponent(part) } catch { return part } })
-        add(fileKey(href), name, href, `${url.origin}/mod/folder/view.php?id=${item.id}`, [item.section, item.name, ...subfolders].filter(Boolean).join('/'), name)
-      }
-    }
-  } else {
-    const response = await fetch(url, { signal: AbortSignal.timeout(30_000) })
-    if (!response.ok) throw new HttpError(502, `${url.host} : réponse HTTP ${response.status}`)
-    const html = await response.text()
-    for (const [, href] of html.matchAll(/href\s*=\s*["']([^"'#]+)["']/gi)) {
-      if (!URL.canParse(href, url)) continue
-      const link = new URL(href, url)
-      if (link.origin !== url.origin) continue
-      const name = fileNameOf(link.href)
-      add(fileKey(link.href), name, link.href, page, 'Site du cours', name)
-    }
-  }
-}
-
-// Runs inside the platform tab: the courses the student is enrolled in, through Moodle's own web service.
-const moodleCourses = async () => {
-  const config = window.M?.cfg
-  if (!config?.sesskey || document.body.id === 'page-login-index') return { login: true }
-  const response = await fetch(`${config.wwwroot}/lib/ajax/service.php?sesskey=${config.sesskey}&info=core_course_get_enrolled_courses_by_timeline_classification`, {
-    method: 'POST', credentials: 'include', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify([{ index: 0, methodname: 'core_course_get_enrolled_courses_by_timeline_classification',
-      args: { offset: 0, limit: 0, classification: 'all', sort: 'fullname' } }]),
-  })
-  const [result] = await response.json()
-  if (result.error) return { error: result.exception?.message ?? 'Moodle a refusé la demande' }
-  // Moodle sends the names as HTML (« Class &#38; Conflict »): the student wants the text.
-  const text = html => new DOMParser().parseFromString(html ?? '', 'text/html').documentElement.textContent.trim()
-  return { courses: result.data.courses.map(course => ({ name: text(course.fullname), short: text(course.shortname), url: course.viewurl })) }
 }
 
 // ---------- HTTP server ----------
@@ -664,7 +514,7 @@ const routes = {
     const root = await requireRoot()
     const file = (await courseOf(root, code)).files?.find(item => item.path === path)
     if (!file) throw new HttpError(404, 'Fichier inconnu')
-    return { state: await saveFile(root, code, file) }
+    return saveFile(root, code, file)
   },
   // Opens the course folder, or the folder of one file, so the student can drag it into an AI chat.
   'POST /api/montrer': async request => {
@@ -693,13 +543,15 @@ const routes = {
   },
   'POST /api/chercher': async request => {
     const { code } = await readBody(request)
-    return findFiles(await courseOf(await requireRoot(), code))
+    const root = await requireRoot()
+    const local = (await listFiles(courseFolder(root, code))).map(file => file.path)
+    return findFiles(await courseOf(root, code), web, { sites: (await readData(root)).settings?.sites, local })
   },
   'POST /api/mes-cours': async request => {
     const { url } = await readBody(request)
     if (!URL.canParse(url) || new URL(url).protocol !== 'https:') throw new HttpError(400, 'Adresse de plateforme invalide')
     const origin = new URL(url).origin
-    const result = await inTab(await moodleTab(origin), moodleCourses)
+    const result = await enrolledCourses(web, origin)
     if (result.error) throw new HttpError(502, result.error)
     return result.courses
   },

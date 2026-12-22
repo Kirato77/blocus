@@ -8,7 +8,7 @@ name: Mobile
 #   (PKCS#12 file in base64, alias « blocus ») and BLOCUS_ANDROID_KEYSTORE_PASSWORD; without it, only the IPA goes out.
 on:
   pull_request:
-    paths: ['app/**', 'mobile/**', 'package.json', '.github/workflows/mobile.yml']
+    paths: ['app/**', 'mobile/**', 'scripts/fake-sites.mjs', 'package.json', '.github/workflows/mobile.yml']
   workflow_run:
     workflows: [Release]
     types: [completed]

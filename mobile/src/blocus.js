@@ -5,7 +5,7 @@
   const Filesystem = registerPlugin('Filesystem')
   const Share = registerPlugin('Share')
   const App = registerPlugin('App')
-  // android/…/NatifPlugin.java and ios/…/NatifPlugin.swift: atomic writes, the API key, other apps' files.
+  // android/…/NatifPlugin.java and ios/…/NatifPlugin.swift: atomic writes, the API key, other apps' files, the student's sites.
   const Natif = registerPlugin('Natif')
   const network = window.fetch.bind(window)
   const ios = window.Capacitor.getPlatform() === 'ios'
@@ -148,14 +148,16 @@
     return files
   }
 
+  const sameContent = async (file, blob) => {
+    if ((await info(file))?.size !== blob.size) return false
+    const [existing, content] = [await readBytes(file), new Uint8Array(await blob.arrayBuffer())]
+    return existing.every((byte, index) => byte === content[index])
+  }
+
   // Never over another file, and the same file only once. Returns the path it got.
   async function addFile(code, path, blob) {
     const folder = courseFolder(code)
-    const same = async file => {
-      if ((await info(file))?.size !== blob.size) return false
-      const [existing, content] = [await readBytes(file), new Uint8Array(await blob.arrayBuffer())]
-      return existing.every((byte, index) => byte === content[index])
-    }
+    const same = file => sameContent(file, blob)
     const wanted = writePath(path)
     if (await same(`${folder}/${readPath(path)}`)) return path
     const extension = extensionOf(wanted)
@@ -192,6 +194,145 @@
       } catch (error) { failures.push(`${file.name} : ${error.message}`) }
     }
     return failures
+  }
+
+  // ---------- The student's sites: Moodle, shared documents, teachers' pages (app/sites.mjs) ----------
+
+  // They open in a web view of their own, apart from this page and from its access to the phone. It stays behind the
+  // page, and comes forward only for the student to log in.
+  const evaluate = script => Natif.evaluate({ script }).then(({ value }) => value ?? null)
+  const loginRequest = host => new Failure(401, `Connecte-toi sur ${host}, puis réessaie.`)
+
+  // A page that never finishes loading must not hold back the next searches.
+  const loadSite = url => {
+    let timer
+    const late = new Promise((_, fail) => { timer = setTimeout(() => fail(new Error('trop lent')), 45_000) })
+    return Promise.race([Natif.site({ url }), late]).finally(() => clearTimeout(timer)).catch(error => { throw new Failure(502, `site inaccessible (${error.message})`) })
+  }
+
+  // Opens the site of this address, or stays on it, and returns run(fn, ...args): runs fn there and gives its value.
+  async function openSite(href) {
+    const { origin, host } = new URL(href)
+    if (await evaluate('location.origin') !== origin) await loadSite(href)
+    const attempt = async (action, args) => {
+      // Sent to a login page on another site.
+      if (await evaluate('location.origin') !== origin) return { login: true }
+      const name = `blocus${crypto.randomUUID().replaceAll('-', '')}`
+      await evaluate(`window.${name} = {}; (async () => (${action})(...${JSON.stringify(args)}))().then(value => { window.${name} = { done: true, value } }, error => { window.${name} = { done: true, error: String(error) } }); null`)
+      for (const end = Date.now() + 90_000; ; await new Promise(done => setTimeout(done, 100))) {
+        const answer = JSON.parse(await evaluate(`JSON.stringify(window.${name} ?? null)`) ?? 'null')
+        if (!answer) throw new Failure(503, 'la page du site a changé pendant la lecture : réessaie.')
+        if (!answer.done && Date.now() < end) continue
+        await evaluate(`delete window.${name}; null`)
+        if (!answer.done) throw new Failure(504, 'le site met trop de temps à répondre.')
+        if (answer.error) throw new Failure(502, `erreur dans la page du site (${answer.error})`)
+        return answer.value
+      }
+    }
+    return async (action, ...args) => {
+      const value = await attempt(action, args)
+      if (!value?.login) return value
+      await Natif.showSite({ host })
+      if (await evaluate('location.origin') !== origin) await loadSite(href)
+      const again = await attempt(action, args)
+      if (again?.login) throw loginRequest(host)
+      return again
+    }
+  }
+
+  // What app/sites.mjs needs from a phone.
+  const web = {
+    safeName, allowed: allowedExtensions,
+    // As a stranger sees it: without the student's cookies.
+    async read(href) {
+      await loadSite(href)
+      const run = await openSite(await evaluate('location.href'))
+      return run(async () => {
+        const response = await fetch(location.href, { credentials: 'omit' }).catch(() => null)
+        return response ? { status: response.status, url: response.url, html: await response.text() } : { status: 401, url: location.href, html: '' }
+      })
+    },
+    open: openSite,
+  }
+
+  // One site at a time, since there is one web view; it is closed once nothing more is asked of it.
+  let siteQueue = Promise.resolve()
+  let idle = null
+  const onSites = action => {
+    const result = siteQueue.then(() => { clearTimeout(idle); return action() })
+    siteQueue = result.catch(() => {}).then(() => { clearTimeout(idle); idle = setTimeout(() => Natif.closeSite(), 30_000) })
+    return result
+  }
+  const sites = () => import(new URL('sites.js', document.baseURI))
+
+  async function courseOf(code) {
+    const data = await inTurn(readData)
+    const course = data?.courses.find(item => item.code === code)
+    if (!course) throw new Failure(404, 'Cours inconnu : enregistre d’abord tes changements.')
+    return { course, settings: data.settings }
+  }
+
+  // Limit: a file that its site keeps on another address cannot be read from here, and is reported as such.
+  async function siteBytes(href, page) {
+    const run = await openSite(page)
+    const { status, size } = await run(async href => {
+      const response = await fetch(href, { credentials: 'include' }).catch(() => null)
+      if (!response) return { status: 0 }
+      if (response.headers.get('content-type')?.includes('text/html') || [401, 403].includes(response.status)) return { login: true }
+      if (!response.ok) return { status: response.status }
+      window.blocusFile = await response.blob()
+      return { size: window.blocusFile.size }
+    }, href)
+    if (size === undefined) throw new Failure(status === 404 ? 404 : 502, status ? `réponse HTTP ${status}` : 'le site garde ce fichier ailleurs : ouvre-le dans ton navigateur, puis « Ajouter un fichier ».')
+    if (size > 100e6) throw new Failure(413, 'plus de 100 Mo')
+    const piece = 3 * 512 * 1024
+    const parts = []
+    for (let start = 0; start < size; start += piece) {
+      const part = await run((start, end) => new Promise((done, fail) => {
+        const reader = new FileReader()
+        reader.onload = () => done(reader.result.slice(reader.result.indexOf(',') + 1))
+        reader.onerror = () => fail(reader.error)
+        reader.readAsDataURL(window.blocusFile.slice(start, end))
+      }), start, start + piece)
+      parts.push(Uint8Array.from(atob(part), letter => letter.charCodeAt(0)))
+    }
+    await evaluate('delete window.blocusFile; null')
+    return new Blob(parts)
+  }
+
+  // Same order and same checks as saveFile in app/server.mjs.
+  const signatures = { '.pdf': '%PDF-', '.zip': 'PK' }
+  async function download(code, path) {
+    const { course } = await courseOf(code)
+    const file = course.files?.find(item => item.path === path)
+    if (!file) throw new Failure(404, 'Fichier inconnu')
+    const target = `${courseFolder(code)}/${writePath(path)}`
+    if ((await info(target))?.size) return { state: 'kept' }
+    let blob
+    if (file.text) blob = new Blob([file.text])
+    else {
+      if (!URL.canParse(file.url)) throw new Failure(422, 'Pas de lien direct : ouvre la source.')
+      const url = new URL(file.url)
+      if (url.protocol !== 'https:') throw new Failure(400, 'Lien de téléchargement non HTTPS')
+      const source = URL.canParse(file.source) && new URL(file.source).origin === url.origin ? new URL(file.source) : null
+      const latest = source?.pathname.endsWith('/mod/resource/view.php') ? `${source.href.replace(/&redirect=1/, '')}&redirect=1` : null
+      // Limit: the student is asked to log in even for a public file that became a page.
+      const page = /\/(pluginfile|webservice|mod\/[a-z]+\/view)\b/.test(url.pathname) ? `${url.origin}/my/` : source?.href ?? url.origin
+      blob = await siteBytes(url.href, page).catch(error => {
+        if (error.status !== 404 || !latest || latest === url.href) throw error
+        return siteBytes(latest, page)
+      })
+    }
+    if (!blob.size) throw new Failure(502, 'Fichier vide')
+    const signature = signatures[extensionOf(target).toLowerCase()]
+    if (signature && await blob.slice(0, signature.length).text() !== signature) throw new Failure(502, `Le fichier reçu n’est pas un ${extensionOf(target).slice(1).toUpperCase()}`)
+    if (file.login) {
+      for (const { path: other, size } of await listFiles(courseFolder(code))) {
+        if (size === blob.size && await sameContent(`${courseFolder(code)}/${other}`, blob)) return { state: 'kept', path: other }
+      }
+    }
+    await writeFile(target, blob)
+    return { state: 'saved' }
   }
 
   // ---------- Text of the course's files, for the AI (pdftotext's part on a computer) ----------
@@ -424,6 +565,20 @@
       await Filesystem.rename({ from: source, to: target, directory: PRIVATE, toDirectory: PRIVATE })
       return { ok: true }
     }),
+    'POST /api/chercher': ({ body }) => onSites(async () => {
+      const { code } = JSON.parse(body)
+      const { course, settings } = await courseOf(code)
+      const local = (await listFiles(courseFolder(code))).map(file => file.path)
+      return (await sites()).findFiles(course, web, { sites: settings?.sites, local })
+    }),
+    'POST /api/telecharger': ({ body }) => onSites(() => { const { code, path } = JSON.parse(body); return download(code, path) }),
+    'POST /api/mes-cours': ({ body }) => onSites(async () => {
+      const { url } = JSON.parse(body)
+      if (!URL.canParse(url) || new URL(url).protocol !== 'https:') throw new Failure(400, 'Adresse de plateforme invalide')
+      const result = await (await sites()).enrolledCourses(web, new URL(url).origin)
+      if (result.error) throw new Failure(502, result.error)
+      return result.courses
+    }),
   }
 
   const sourceOf = (code, path) => {
@@ -463,7 +618,7 @@
   async function open(code, relative, page) {
     let path
     try { path = `${courseFolder(code)}/${readPath(relative)}` } catch { return }
-    if (!await info(path)) return inform('Fichier absent', 'Ce fichier n’est pas sur ton téléphone. Ajoute-le depuis la page du cours, « Ajouter un fichier ».')
+    if (!await info(path)) return inform('Fichier absent', 'Ce fichier n’est pas sur ton téléphone. Sur la page du cours : « Tout télécharger » ou « Ajouter un fichier ».')
     const extension = extensionOf(relative).toLowerCase()
     const kind = extension === '.pdf' ? 'pdf' : pictureTypes[extension] ? 'image' : textExtensions.includes(extension) ? 'texte' : null
     if (!kind) return Natif.open({ path }).catch(() => share({ files: [uriOf(path)] })).catch(error => inform('Impossible d’ouvrir ce fichier', error.message))
