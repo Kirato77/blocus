@@ -1,0 +1,3 @@
+# Same bytes in both builds: Windows checkouts would otherwise turn LF into CRLF.
+* text=auto eol=lf
+*.png binary
