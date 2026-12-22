@@ -200,7 +200,8 @@
 
   // They open in a web view of their own, apart from this page and from its access to the phone. It stays behind the
   // page, and comes forward only for the student to log in.
-  const evaluate = script => Natif.evaluate({ script }).then(({ value }) => value ?? null)
+  // iOS answers nothing at all when the script gives no text.
+  const evaluate = script => Natif.evaluate({ script }).then(answer => answer?.value ?? null)
   const loginRequest = host => new Failure(401, `Connecte-toi sur ${host}, puis réessaie.`)
 
   // A page that never finishes loading must not hold back the next searches.

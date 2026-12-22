@@ -60,8 +60,11 @@ export async function startApp(command, env, args = []) {
       })`),
       async quit(how = () => api('POST', '/api/quitter', {})) {
         await how()
+        const code = await Promise.race([exited, wait(60_000).then(() => 'timeout')])
+        // Still there: what its page says tells a refused save from a stuck app.
+        const left = code === 'timeout' && await Promise.race([evaluate(`document.querySelector('#save-state').textContent + ' | ' + document.querySelector('#status').textContent`), wait(3000).then(() => 'the page does not answer')])
         socket.close()
-        assert.equal(await Promise.race([exited, wait(60_000).then(() => 'timeout')]), 0, 'the app did not quit')
+        assert.equal(code, 0, `the app did not quit (${left})`)
       },
     }
   } catch (error) {
