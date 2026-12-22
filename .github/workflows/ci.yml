@@ -76,6 +76,7 @@ jobs:
         run: node scripts/smoke.mjs "$env:BLOCUS_EXE"
         shell: pwsh
       - run: npx electron-builder --win --publish never -c.extraMetadata.version=99.0.0 -c.directories.output=dist-next
+        shell: bash
       - name: Update itself to a newer build
         run: node scripts/update-test.mjs "$env:BLOCUS_EXE" dist-next
         shell: pwsh
