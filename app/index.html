@@ -526,7 +526,7 @@
       statusLine.replaceChildren(text, label ? h('button', { type: 'button', class: 'btn', onclick: action }, label) : '',
         h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Fermer', onclick: () => statusLine.replaceChildren() }, '×'))
     }
-    const showConflict = () => notify('Blocus a été modifié dans un autre onglet ou sur un autre PC : tes derniers changements ici ne sont pas enregistrés.', 'Recharger', () => location.reload())
+    const showConflict = () => notify('Blocus a été modifié ailleurs (autre fenêtre ou autre PC) : tes derniers changements ici ne sont pas enregistrés.', 'Recharger', () => location.reload())
     function flush() {
       clearTimeout(saveTimer)
       if (!token || !data || conflict) return saving
@@ -1224,9 +1224,9 @@
           h('select', { onchange: event => set('ai', event.target.value) },
             Object.entries(aiProviders).map(([key, provider]) => h('option', { value: key, selected: (data.settings.ai ?? 'claude') === key }, provider.label)))),
         h('p', { class: 'muted small' }, tool
-          ? `Les réponses arrivent dans la page. ${tool.label} reçoit le texte de la fiche et des pages citées du cours, avec ton propre compte ; il tourne sans accès à tes fichiers ni à internet.${aiInfo.pdf ? '' : ' Installe pdftotext (poppler) pour qu’il lise aussi tes PDF.'}`
+          ? `Les réponses arrivent dans Blocus. ${tool.label} reçoit le texte de la fiche et des pages citées du cours, avec ton propre compte ; il tourne sans accès à tes fichiers ni à internet.${aiInfo.pdf ? '' : ' Installe pdftotext (poppler) pour qu’il lise aussi tes PDF.'}`
           : token
-            ? 'Pour des réponses dans la page, installe Claude Code (commande « claude ») ou Codex (« codex »), connecte-toi une fois dans un terminal, puis relance Blocus. En attendant, chaque bouton IA ouvre ton IA web avec le prompt prêt.'
+            ? 'Pour des réponses dans Blocus, installe Claude Code (commande « claude ») ou Codex (« codex »), connecte-toi une fois dans un terminal, puis relance Blocus. En attendant, chaque bouton IA ouvre ton IA web avec le prompt prêt.'
             : 'Page ouverte hors de l’app : chaque bouton IA ouvre ton IA web avec le prompt prêt.'))
     }
 
