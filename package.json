@@ -1,17 +1,79 @@
 {
   "name": "blocus",
-  "version": "0.1.0",
+  "productName": "Blocus",
+  "version": "0.2.0",
   "private": true,
   "description": "Planificateur de blocus hors ligne : examens, plan du jour, fiches de révision, téléchargement des cours Moodle et IA locale.",
+  "author": "Kirato77",
+  "homepage": "https://github.com/Kirato77/blocus",
   "license": "MIT",
   "type": "module",
+  "main": "app/desktop.mjs",
   "engines": {
     "node": ">=22"
   },
   "scripts": {
-    "start": "node app/server.mjs",
+    "start": "electron .",
+    "serve": "node app/server.mjs",
     "test": "node app/server.mjs --test",
-    "build": "node scripts/build.mjs",
+    "dist": "electron-builder --publish never",
     "smoke": "node scripts/smoke.mjs"
-  }
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "io.github.kirato77.blocus",
+    "productName": "Blocus",
+    "copyright": "Copyright © 2026 Kirato77",
+    "files": [
+      "app/**",
+      "package.json"
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "publish": null,
+    "afterPack": "scripts/after-pack.cjs",
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "app/icon.png"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "shortcutName": "Blocus",
+      "artifactName": "blocus-windows-x64-setup.exe"
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "app/icon.png",
+      "category": "Education",
+      "executableName": "blocus",
+      "syncDesktopName": true
+    },
+    "appImage": {
+      "artifactName": "blocus-linux-x64.AppImage"
+    },
+    "toolsets": {
+      "appimage": "1.0.3"
+    }
+  },
+  "desktopName": "blocus.desktop"
 }

@@ -282,7 +282,7 @@
     .quiz-sizes { display: flex; flex-wrap: wrap; gap: 8px; }
     .quiz textarea { min-height: 80px; }
     /* AI */
-    .ai-panel { display: grid; gap: 10px; padding: 14px 16px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); background: color-mix(in srgb, var(--accent) 5%, var(--surface)); }
+    .ai-panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; overflow-wrap: anywhere; padding: 14px 16px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); background: color-mix(in srgb, var(--accent) 5%, var(--surface)); }
     .ai-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: .78rem; font-weight: 650; letter-spacing: .04em; text-transform: uppercase; color: var(--accent); }
     .ai-head .icon svg { width: 16px; height: 16px; }
     .ai-msg.user { justify-self: end; max-width: 85%; padding: 8px 12px; border-radius: 12px 12px 4px 12px; background: var(--sunken); white-space: pre-line; }
@@ -1182,7 +1182,8 @@
           token
             ? [h('p', {}, 'Tes données (blocus.json) et un dossier par cours sont rangés ici. Synchronise ce dossier pour retrouver tout sur un autre PC.'),
               h('p', {}, h('code', {}, serverRoot ?? '—')),
-              h('div', {}, h('button', { type: 'button', class: 'btn', onclick: chooseRoot }, 'Changer de dossier'))]
+              h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', onclick: () => chooseRoot() }, 'Changer de dossier'),
+                h('button', { type: 'button', class: 'link-btn', onclick: () => chooseRoot({ typed: true }) }, 'Indiquer le chemin à la main'))]
             : h('p', { class: 'muted' }, 'Page ouverte hors de l’app : tes données restent dans ce navigateur. Lance l’app Blocus pour les ranger dans un dossier, télécharger et ouvrir tes fichiers.')),
         token && renderMoodleImport(),
         h('section', { class: 'panel stack' },
@@ -1323,16 +1324,22 @@
       saveFile('programme-blocus.json', 'application/json', JSON.stringify({ app: 'blocus', version: 2, data: program }, null, 1))
     }
 
-    async function chooseRoot() {
+    // typed: ask for the path instead of opening the system's folder window (also the fallback when that window fails).
+    async function chooseRoot({ typed = false } = {}) {
+      const askPath = async text => {
+        const path = await askText({ title: 'Dossier Blocus', text, label: 'Chemin complet du dossier' })
+        return path ? api('POST', '/api/dossier', { path }) : { cancelled: true }
+      }
       try {
         let result
-        try {
-          result = await api('POST', '/api/dossier', {})
-        } catch (error) {
-          if (error.status !== 501) throw error
-          const path = await askText({ title: 'Dossier Blocus', text: error.message, label: 'Chemin complet du dossier' })
-          if (!path) return
-          result = await api('POST', '/api/dossier', { path })
+        if (typed) result = await askPath('Colle le chemin d’un dossier qui existe déjà, par exemple C:\\Users\\toi\\Documents\\Blocus ou /home/toi/Blocus.')
+        else {
+          try {
+            result = await api('POST', '/api/dossier', {})
+          } catch (error) {
+            if (error.status !== 501) throw error
+            result = await askPath(error.message)
+          }
         }
         if (result.cancelled) return
         serverRoot = result.root
@@ -1345,7 +1352,7 @@
         else data = localData()
         data ? render() : renderOnboarding({})
       } catch (error) {
-        statusLine.textContent = error.message
+        notify(error.message)
       }
     }
 
@@ -1365,7 +1372,8 @@
         h('h2', {}, 'Bienvenue dans Blocus'),
         needFolder
           ? [h('p', {}, 'Blocus range tes données (blocus.json) et les fichiers de tes cours dans un seul dossier. Synchronise-le (Nextcloud, Drive, clé USB…) pour tout retrouver sur un autre PC.'),
-            h('div', {}, h('button', { type: 'button', class: 'btn primary', onclick: chooseRoot }, 'Choisir mon dossier Blocus'))]
+            h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn primary', onclick: () => chooseRoot() }, 'Choisir mon dossier Blocus'),
+              h('button', { type: 'button', class: 'link-btn', onclick: () => chooseRoot({ typed: true }) }, 'Indiquer le chemin à la main'))]
           : [h('p', { class: 'muted' }, 'Par quoi veux-tu commencer ?'),
             choice('Importer un fichier', 'Un export Blocus fait sur un autre PC, ou un programme partagé par un ami.', () => document.querySelector('#import-file').click()),
             choice('Commencer avec un planning vide', token ? 'Ajoute tes cours à la main ou importe-les depuis Moodle.' : 'Ajoute tes cours à la main.', () => start(normalize({})))]))
@@ -1535,13 +1543,17 @@
       const target = neighbours(course, item.id)[event.key === 'ArrowLeft' ? 'previous' : 'next']
       if (target) { event.preventDefault(); go(target[0], target[1].id) }
     })
-    // A launch from the file manager has no terminal window: this is how the student stops the app.
+    // The browser version has no window to close: this is how the student stops it. The desktop app closes with its window.
     const quitButton = document.querySelector('#quit')
     quitButton.innerHTML = iconSvg('power')
-    quitButton.hidden = !token
+    quitButton.hidden = !token || /\bElectron\//.test(navigator.userAgent)
+    // Called by the desktop app before its window closes: true once everything is written to the data folder.
+    window.blocusBeforeQuit = async () => { await flush(); return !(dirty() || conflict) }
     quitButton.addEventListener('click', async () => {
       if (!await ask({ title: 'Quitter Blocus ?', text: 'Ton travail est enregistré dans ton dossier. Relance l’app pour continuer.', ok: 'Quitter' })) return
       await flush()
+      // A failed or refused save keeps the app open: flush() already shows the error and how to fix it.
+      if (dirty() || conflict) return
       await api('POST', '/api/quitter', {}).catch(() => {})
       document.body.replaceChildren(h('main', { class: 'panel stack', style: 'margin: 15vh auto; max-width: 480px; text-align: center' },
         h('h2', {}, 'Blocus est fermé'), h('p', { class: 'muted' }, 'Tu peux fermer cet onglet. Relance l’app pour continuer.')))
@@ -1910,7 +1922,8 @@
 
     function copyText(text) {
       const area = h('textarea', { value: text, style: 'position: fixed; top: 0; opacity: 0' })
-      document.body.append(area)
+      // Behind an open dialog the page is inert: a copy from there succeeds but copies nothing.
+      ;(document.querySelector('dialog[open]') ?? document.body).append(area)
       area.select()
       let ok = false
       try { ok = document.execCommand('copy') } catch {}

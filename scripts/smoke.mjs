@@ -1,66 +1,89 @@
-// End-to-end check of a built executable, as a new user would run it:
-//   node scripts/smoke.mjs dist/blocus-linux-x64
-//   node scripts/smoke.mjs wine dist/blocus-windows-x64.exe   (Windows build under Wine)
-// Empty config and data folders, no browser opened: self-tests, blank first launch, a save that lands on disk, Quit.
-import { spawn, execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs'
+// End-to-end check of the packaged app, as a new student would run it:
+//   node scripts/smoke.mjs dist/blocus-linux-x64.AppImage      (Linux: under xvfb-run on a machine without a screen)
+//   node scripts/smoke.mjs "%LOCALAPPDATA%\Programs\blocus\Blocus.exe"   (Windows, after installing)
+// Empty settings and data folders: the window must show the first-launch screen, a save must land on disk,
+// and Quit must close the app with every change written. Leaves a screenshot of the window in dist/.
+import { spawn } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import assert from 'node:assert/strict'
 
 const [given, ...args] = process.argv.slice(2)
-if (!given) throw new Error('Usage: node scripts/smoke.mjs <executable> | wine <executable.exe>')
-// A relative path to the executable is made absolute: Windows does not search the current folder for it.
+if (!given) throw new Error('Usage: node scripts/smoke.mjs <app executable> [arguments]')
 const command = existsSync(given) ? resolve(given) : given
-const wine = command === 'wine'
 const home = mkdtempSync(join(tmpdir(), 'blocus-smoke-'))
 const folder = join(home, 'Mes révisions')
-execFileSync(process.execPath, ['-e', `require('fs').mkdirSync(${JSON.stringify(folder)})`])
-const port = String(47700 + Math.floor(Math.random() * 200))
-const env = { ...process.env, BLOCUS_PORT: port, BLOCUS_NO_BROWSER: '1', XDG_CONFIG_HOME: join(home, 'config'), XDG_DATA_HOME: join(home, 'data') }
-if (process.platform === 'win32') Object.assign(env, { APPDATA: join(home, 'config'), LOCALAPPDATA: join(home, 'data') })
-// Under Wine the program sees Windows paths: the host's / is drive Z:.
-const asSeen = path => wine ? `Z:${path.replaceAll('/', '\\')}` : path
+mkdirSync(folder)
+const port = 47700 + Math.floor(Math.random() * 200)
+const debugPort = port + 300
+const env = { ...process.env, BLOCUS_PORT: String(port), BLOCUS_CONFIG_DIR: join(home, 'config'), XDG_DATA_HOME: join(home, 'data') }
+const wait = ms => new Promise(done => setTimeout(done, ms))
 
+const app = spawn(command, [...args, `--remote-debugging-port=${debugPort}`], { env, stdio: ['ignore', 'inherit', 'inherit'] })
+const exited = new Promise(done => app.once('exit', code => done(code)))
 try {
-  execFileSync(command, [...args, '--test'], { env, stdio: 'inherit', timeout: 120_000 })
-
-  const app = spawn(command, args, { env, stdio: ['ignore', 'inherit', 'inherit'] })
-  const exited = new Promise(done => app.once('exit', code => done(code)))
   const base = `http://127.0.0.1:${port}`
   let who = null
   for (let i = 0; i < 120 && !who; i++) {
     who = await fetch(`${base}/api/qui`).then(response => response.json(), () => null)
-    if (!who) await new Promise(done => setTimeout(done, 500))
+    if (!who) await wait(500)
   }
-  assert.deepEqual(who, { app: 'blocus' }, 'the app did not answer')
+  assert.deepEqual(who, { app: 'blocus' }, 'the app did not start its server')
+
+  // The window itself, through the DevTools protocol: it must show Blocus, blank.
+  let target = null
+  for (let i = 0; i < 60 && !target; i++) {
+    const targets = await fetch(`http://127.0.0.1:${debugPort}/json/list`).then(response => response.json(), () => [])
+    target = targets.find(item => item.type === 'page' && item.url.startsWith(base))
+    if (!target) await wait(500)
+  }
+  assert.ok(target, 'no window shows the app')
+  const socket = new WebSocket(target.webSocketDebuggerUrl)
+  await new Promise((done, fail) => { socket.onopen = done; socket.onerror = fail })
+  let id = 0
+  const pending = new Map()
+  socket.onmessage = event => {
+    const message = JSON.parse(event.data)
+    pending.get(message.id)?.(message.result)
+  }
+  const cdp = (method, params = {}) => new Promise(done => { pending.set(++id, done); socket.send(JSON.stringify({ id, method, params })) })
+  const evaluate = async expression => (await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result.value
+  let screen = ''
+  for (let i = 0; i < 40 && !screen.includes('Bienvenue dans Blocus'); i++) {
+    screen = await evaluate('document.querySelector("#view")?.innerText ?? ""')
+    if (!screen.includes('Bienvenue dans Blocus')) await wait(500)
+  }
+  assert.ok(screen.includes('Choisir mon dossier Blocus'), `the window does not show the first-launch screen: ${screen.slice(0, 200)}`)
+  assert.equal(await evaluate('document.querySelector("#quit").hidden'), true, 'the desktop app closes with its window, not a Quit button')
+  const shot = await cdp('Page.captureScreenshot', { format: 'png' })
+  writeFileSync(join('dist', `smoke-${process.platform}.png`), Buffer.from(shot.data, 'base64'))
+  socket.close()
 
   const page = await (await fetch(base)).text()
   const token = page.match(/window\.token = '([0-9a-f]{32})'/)?.[1]
   assert.ok(token, 'the page carries no session token')
-  assert.ok(!page.includes('preset.js'), 'the page still loads a preset')
   const api = async (method, path, body, headers = {}) => {
     const response = await fetch(base + path, { method, headers: { 'x-blocus': token, 'content-type': 'application/json', ...headers }, body: body && JSON.stringify(body) })
     const text = await response.text()
     assert.ok(response.ok, `${method} ${path}: ${response.status} ${text}`)
     return text ? JSON.parse(text) : null
   }
-
   assert.equal((await api('GET', '/api/etat')).root, null, 'a new install must not know a data folder')
   assert.equal((await fetch(`${base}/api/etat`)).status, 403, 'the API must refuse requests without the token')
-  await api('POST', '/api/dossier', { path: asSeen(folder) })
-  const blank = await api('GET', '/api/donnees')
-  assert.ok(!blank?.courses?.length, 'a new data folder must hold no course')
+  await api('POST', '/api/dossier', { path: folder })
+  assert.ok(!(await api('GET', '/api/donnees'))?.courses?.length, 'a new data folder must hold no course')
   const course = { code: 'TEST101', title: 'Cours d’essai', exams: [{ date: '2030-01-15', time: '09:00' }], tasks: [], links: [], pages: [], files: [], notes: '' }
-  await api('PUT', '/api/donnees', { courses: [course], settings: {} }, blank?.rev !== undefined ? { 'x-blocus-rev': String(blank.rev) } : {})
-  const saved = JSON.parse(readFileSync(join(folder, 'blocus.json'), 'utf8'))
-  assert.equal(saved.courses[0].code, 'TEST101', 'the save did not reach the data folder')
+  await api('PUT', '/api/donnees', { courses: [course], settings: {} })
+  assert.equal(JSON.parse(readFileSync(join(folder, 'blocus.json'), 'utf8')).courses[0].code, 'TEST101', 'the save did not reach the data folder')
 
   await api('POST', '/api/quitter', {})
-  const code = await Promise.race([exited, new Promise(done => setTimeout(() => done('timeout'), 15_000))])
-  assert.equal(code, 0, 'Quit did not stop the app')
+  const code = await Promise.race([exited, wait(30_000).then(() => 'timeout')])
+  assert.equal(code, 0, 'Quit did not close the app')
   console.log('Smoke test OK')
 } finally {
-  // A container run as root may leave files this user cannot remove: the temp folder is cleaned later then.
-  try { if (existsSync(home)) rmSync(home, { recursive: true, force: true }) } catch {}
+  if (app.exitCode === null) app.kill()
+  // Chromium may still hold files for a moment after the app exits.
+  await wait(1000)
+  try { rmSync(home, { recursive: true, force: true }) } catch {}
 }

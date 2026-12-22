@@ -1,7 +1,7 @@
 // Blocus: serves the planner on 127.0.0.1, keeps the student's data and course files in one folder,
 // and downloads platform files with the student's own logins.
 // Usage: node app/server.mjs [--test]   (Node 22+; Chrome, Chromium, Edge or Brave for platform logins)
-// Release builds embed this file and index.html in a single executable (scripts/build.mjs).
+// The desktop app (app/desktop.mjs) runs this same server behind its own window.
 import { execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
@@ -12,19 +12,21 @@ import { delimiter, dirname, extname, join, resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { getAsset, isSea } from 'node:sea'
 import { fileURLToPath } from 'node:url'
 
 // The executable carries the page; from the sources it sits next to this file.
-const readPage = () => isSea() ? getAsset('index.html', 'utf8') : readFile(join(dirname(fileURLToPath(import.meta.url)), 'index.html'), 'utf8')
+const readPage = () => readFile(join(dirname(fileURLToPath(import.meta.url)), 'index.html'), 'utf8')
 // A fixed port keeps the same page origin (and so the browser's storage) from one run to the next.
 const port = Number(process.env.BLOCUS_PORT) || 47635
 const host = `127.0.0.1:${port}`
 const pageUrl = `http://${host}/`
 const token = randomBytes(16).toString('hex')
-const configPath = process.platform === 'win32'
-  ? join(process.env.APPDATA ?? homedir(), 'blocus', 'config.json')
-  : join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'blocus', 'config.json')
+// Its own folder (not « blocus »), so this app starts blank even next to an older copy of the planner.
+// The desktop app sets BLOCUS_CONFIG_DIR to its own folder, where the window keeps its storage too.
+const configDir = process.env.BLOCUS_CONFIG_DIR ?? (process.platform === 'win32'
+  ? join(process.env.APPDATA ?? homedir(), 'blocus-app')
+  : join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'blocus-app'))
+const configPath = join(configDir, 'config.json')
 // Logins to the platforms live in a browser profile of their own, never in the everyday browser.
 const loginProfile = process.platform === 'win32'
   ? join(process.env.LOCALAPPDATA ?? homedir(), 'blocus', 'navigateur')
@@ -148,29 +150,9 @@ async function listFiles(folder, prefix = '') {
   return files
 }
 
-function run(command, args) {
-  // Resolves to null when the tool is missing, '' when the user cancelled, the output otherwise.
-  return new Promise(done => execFile(command, args, { timeout: 600_000, windowsHide: true }, (error, stdout) =>
-    done(error ? (error.code === 'ENOENT' ? null : '') : stdout.trim())))
-}
-
-async function chooseFolder(start) {
-  const title = 'Choisis ton dossier Blocus'
-  const tools = {
-    linux: [
-      ['zenity', ['--file-selection', '--directory', `--title=${title}`, `--filename=${start}/`]],
-      ['kdialog', ['--getexistingdirectory', start, '--title', title]],
-    ],
-    darwin: [['osascript', ['-e', `POSIX path of (choose folder with prompt "${title}" default location POSIX file "${start.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}")`]]],
-    win32: [['powershell', ['-NoProfile', '-STA', '-Command',
-      `Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = '${title}'; $d.SelectedPath = '${start.replaceAll("'", "''")}'; if ($d.ShowDialog() -eq 'OK') { $d.SelectedPath }`]]],
-  }[process.platform] ?? []
-  for (const [command, args] of tools) {
-    const result = await run(command, args)
-    if (result !== null) return result
-  }
-  return null
-}
+// Set by the desktop app (app/desktop.mjs): its native folder window, and how to quit.
+export const desktop = { chooseFolder: null, quit: () => process.exit(0) }
+export const stopAI = () => aiJob?.kill('SIGTERM')
 
 // ---------- Login browser ----------
 
@@ -590,7 +572,7 @@ const routes = {
   'GET /api/etat': async () => ({ root: await rootFolder() }),
   // The page's « Quitter »: a launch from the file manager has no terminal to close.
   'POST /api/quitter': async () => {
-    setTimeout(() => process.exit(0), 300)
+    setTimeout(desktop.quit, 300)
     return { ok: true }
   },
   'GET /api/ia': aiStatus,
@@ -605,8 +587,8 @@ const routes = {
     const { path } = await readBody(request)
     let chosen = path
     if (!chosen) {
-      chosen = await chooseFolder(await rootFolder() ?? homedir())
-      if (chosen === null) throw new HttpError(501, 'Aucune fenêtre de choix de dossier disponible : indique le chemin à la main.')
+      if (!desktop.chooseFolder) throw new HttpError(501, 'Indique le chemin complet du dossier.')
+      chosen = await desktop.chooseFolder(await rootFolder() ?? homedir())
       if (!chosen) return { cancelled: true }
     }
     chosen = resolve(String(chosen))
@@ -653,9 +635,13 @@ const routes = {
   },
 }
 
+// The course file a /api/fichier address points to, checked like any read.
+export const localFile = async url => readTarget(courseFolder(await requireRoot(), url.searchParams.get('code') ?? ''), url.searchParams.get('path') ?? '')
+// Shown by the browser itself (PDF, picture, text); anything else is a download.
+export const viewable = url => Boolean(contentTypes[extname(url.searchParams.get('path') ?? '').toLowerCase()])
+
 async function sendLocal(url, response) {
-  const root = await requireRoot()
-  const path = readTarget(courseFolder(root, url.searchParams.get('code') ?? ''), url.searchParams.get('path') ?? '')
+  const path = await localFile(url)
   const info = await stat(path).catch(() => null)
   if (!info?.isFile()) throw new HttpError(404, 'Fichier absent : lance « Tout télécharger » sur ce cours.')
   const extension = extname(path).toLowerCase()
@@ -753,7 +739,7 @@ async function courseText(root, code, sources) {
       const ranges = pages.has(0) ? [[]] : [...pages].sort((a, b) => a - b).map(page => ['-f', String(page), '-l', String(page)])
       // A neighbour past the last page makes pdftotext fail: that page just gives no text.
       for (const range of ranges) {
-        text += await new Promise(done => execFile(pdftotext, [...range, '-layout', path, '-'], { maxBuffer: 32 << 20, timeout: 30_000 },
+        text += await new Promise(done => execFile(pdftotext, [...range, '-layout', path, '-'], { maxBuffer: 32 << 20, timeout: 30_000, windowsHide: true },
           // Page markers let the AI cite the right page, also from a whole file (pdftotext ends each page with a form feed).
           (error, stdout) => done(error ? '' : range.length ? `[page ${range[1]}]\n${stdout}\n`
             : stdout.split('\f').map((page, index) => page.trim() && `[page ${index + 1}]\n${page}`).filter(Boolean).join('\n'))))
@@ -875,7 +861,10 @@ function openInDefaultBrowser(url) {
   spawn(command, args, { stdio: 'ignore', detached: true }).on('error', () => console.log(`Ouvre ${url} dans ton navigateur.`)).unref()
 }
 
-if (process.argv[2] === '--test') {
+// Run directly (node app/server.mjs): tests or the browser version. Imported by app/desktop.mjs: nothing starts here.
+const isMain = Boolean(process.argv[1]) && resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+
+if (isMain && process.argv[2] === '--test') {
   const { default: assert } = await import('node:assert/strict')
   const base = resolve(tmpdir(), 'blocus-base')
   assert.equal(writeTarget(base, '01 - Cours/a.pdf'), join(base, '01 - Cours', 'a.pdf'))
@@ -889,6 +878,16 @@ if (process.argv[2] === '--test') {
   assert.equal(fileKey('https://moodle.example.org/mod/resource/view.php?id=12&redirect=1'), 'moodle.example.org/resource/12')
   assert.equal(fileKey('https://h/pluginfile.php/1/mod_folder/content/0/comple%CC%81te%CC%81.pdf?forcedownload=1'), 'h/pluginfile.php/1/mod_folder/content/complété.pdf')
   assert.equal(fileKey('https://h/pluginfile.php/1/mod_folder/content/7/a/b.pdf'), fileKey('https://h/pluginfile.php/1/mod_folder/content/0/a/b.pdf'))
+  // A launch from a desktop icon may come with a short PATH: the usual install folders are searched too.
+  const fakeHome = await mkdtemp(join(tmpdir(), 'blocus-home-'))
+  const fakeTool = join(fakeHome, '.local', 'bin', `blocus-fake-tool${process.platform === 'win32' ? '.exe' : ''}`)
+  await mkdir(dirname(fakeTool), { recursive: true })
+  await writeFile(fakeTool, '', { mode: 0o755 })
+  const homeVariables = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE }
+  process.env.HOME = process.env.USERPROFILE = fakeHome
+  assert.equal(await findCommand('blocus-fake-tool'), fakeTool)
+  for (const [name, value] of Object.entries(homeVariables)) value === undefined ? delete process.env[name] : process.env[name] = value
+  await rm(fakeHome, { recursive: true, force: true })
   assert.equal(revisionError(null, undefined), null)
   assert.equal(revisionError({ rev: 4 }, '4'), null)
   assert.equal(revisionError({ rev: 0 }, '0'), null)
@@ -919,23 +918,28 @@ if (process.argv[2] === '--test') {
   process.exit(0)
 }
 
-const listening = await new Promise((done, fail) => {
+// Resolves to true once listening, false when the port is already taken.
+export const listen = () => new Promise((done, fail) => {
   server.once('listening', () => done(true))
   server.once('error', error => error.code === 'EADDRINUSE' ? done(false) : fail(error))
   server.listen(port, '127.0.0.1')
 })
-const openPage = !process.env.BLOCUS_NO_BROWSER
-if (!listening) {
-  const running = await fetch(`${pageUrl}api/qui`).then(response => response.json(), () => null)
-  if (running?.app !== 'blocus') {
-    console.error(`Le port ${port} est pris par un autre programme. Lance Blocus avec BLOCUS_PORT=un-autre-port.`)
-    process.exit(1)
+export const blocusRunning = () => fetch(`${pageUrl}api/qui`).then(response => response.json()).then(answer => answer?.app === 'blocus', () => false)
+export { pageUrl, port }
+
+if (isMain) {
+  const openPage = !process.env.BLOCUS_NO_BROWSER
+  if (!await listen()) {
+    if (!await blocusRunning()) {
+      console.error(`Le port ${port} est pris par un autre programme. Lance Blocus avec BLOCUS_PORT=un-autre-port.`)
+      process.exit(1)
+    }
+    if (openPage) openInDefaultBrowser(pageUrl)
+    console.log('Blocus tourne déjà : il s’ouvre dans ton navigateur.')
+    setTimeout(() => process.exit(0), 500)
+  } else {
+    if (openPage) openInDefaultBrowser(pageUrl)
+    console.log(`Blocus est ouvert dans ton navigateur : ${pageUrl}`)
+    console.log('Laisse cette fenêtre ouverte pendant que tu révises. Pour arrêter : « Quitter » dans la page, ou Ctrl+C ici.')
   }
-  if (openPage) openInDefaultBrowser(pageUrl)
-  console.log('Blocus tourne déjà : il s’ouvre dans ton navigateur.')
-  setTimeout(() => process.exit(0), 500)
-} else {
-  if (openPage) openInDefaultBrowser(pageUrl)
-  console.log(`Blocus est ouvert dans ton navigateur : ${pageUrl}`)
-  console.log('Laisse cette fenêtre ouverte pendant que tu révises. Pour arrêter : « Quitter » dans la page, ou Ctrl+C ici.')
 }

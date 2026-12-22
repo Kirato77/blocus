@@ -1,0 +1,134 @@
+// Blocus desktop app: the local server (server.mjs) behind a window of its own.
+import { app, BrowserWindow, dialog, Menu, nativeTheme, screen, shell } from 'electron'
+import { readFile, writeFile } from 'node:fs/promises'
+import { delimiter, join } from 'node:path'
+
+// Settings and window storage in their own folder: Electron would pick « Blocus », and older copies of the planner use
+// « blocus ». BLOCUS_CONFIG_DIR, when set (tests), moves all of it elsewhere.
+process.env.BLOCUS_CONFIG_DIR ??= join(app.getPath('appData'), 'blocus-app')
+app.setPath('userData', process.env.BLOCUS_CONFIG_DIR)
+app.setAppUserModelId('io.github.kirato77.blocus')
+// The page is in French: date fields, spell check and menus follow (jj/mm/aaaa, not the system's mm/dd/yyyy).
+app.commandLine.appendSwitch('lang', 'fr')
+
+// The AppImage launcher adds its own folders and variables; claude, codex, pdftotext and the browser started from Blocus must not inherit them.
+const appDir = process.env.APPDIR
+if (appDir) {
+  for (const name of ['LD_LIBRARY_PATH', 'PATH', 'XDG_DATA_DIRS', 'GSETTINGS_SCHEMA_DIR', 'QT_PLUGIN_PATH', 'PERLLIB', 'PYTHONPATH']) {
+    if (process.env[name] === undefined) continue
+    const kept = process.env[name].split(delimiter).filter(entry => entry && !entry.startsWith(appDir))
+    if (kept.length) process.env[name] = kept.join(delimiter)
+    else delete process.env[name]
+  }
+  for (const name of ['APPDIR', 'APPIMAGE', 'ARGV0', 'OWD']) delete process.env[name]
+}
+
+// No top-level await on app.whenReady() here: Electron fires « ready » only once this module has finished loading.
+if (!app.requestSingleInstanceLock()) app.quit()
+else {
+  app.whenReady().then(start).catch(error => {
+    dialog.showErrorBox('Blocus ne peut pas démarrer', String(error?.stack ?? error))
+    app.exit(1)
+  })
+}
+
+async function start() {
+  const server = await import('./server.mjs')
+  const icon = join(import.meta.dirname, 'icon.png')
+  const local = url => url.startsWith(server.pageUrl)
+  const web = url => /^https?:\/\//i.test(url)
+  let window = null
+  let closing = false
+
+  app.on('second-instance', () => {
+    if (!window) return
+    if (window.isMinimized()) window.restore()
+    window.focus()
+  })
+  app.on('window-all-closed', () => app.quit())
+  // An AI answer still running when the app closes must not leave claude or codex behind.
+  app.on('will-quit', () => server.stopAI())
+
+  // Hidden (Alt shows it) but keeps the usual shortcuts: copy and paste, zoom, reload, Ctrl+W to close a PDF window.
+  Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' }]))
+
+  if (!await server.listen()) {
+    dialog.showErrorBox('Blocus ne peut pas démarrer', await server.blocusRunning()
+      ? `Blocus tourne déjà dans ton navigateur (version sans fenêtre) sur le port ${server.port}. Arrête-la, puis relance l’app.`
+      : `Le port ${server.port} est pris par un autre programme. Ferme-le, ou lance Blocus avec la variable BLOCUS_PORT=un-autre-port.`)
+    app.exit(1)
+  } else {
+    server.desktop.chooseFolder = async start => {
+      const { canceled, filePaths } = await dialog.showOpenDialog(window, { title: 'Choisis ton dossier Blocus', defaultPath: start, properties: ['openDirectory', 'createDirectory'] })
+      return canceled ? '' : filePaths[0]
+    }
+    server.desktop.quit = () => app.quit()
+
+    const secure = { sandbox: true, contextIsolation: true, nodeIntegration: false }
+    // A PDF, picture or text file opens in a window of the app (at the cited page); Word, PowerPoint, zip… in the
+    // program the system uses for them.
+    const openCourseFile = url => {
+      if (server.viewable(url)) {
+        return { action: 'allow', overrideBrowserWindowOptions: { width: 1000, height: 860, icon, autoHideMenuBar: true, webPreferences: { ...secure, plugins: true } } }
+      }
+      server.localFile(url).then(async path => {
+        const failure = await shell.openPath(path)
+        if (failure) dialog.showErrorBox('Impossible d’ouvrir ce fichier', failure)
+      }, () => {})
+      return { action: 'deny' }
+    }
+    // Course PDFs open in a window of their own, at the cited page; everything else on the web, including links inside
+    // a PDF, opens in the default browser. Applies to every window, the PDF ones too.
+    app.on('web-contents-created', (_, contents) => {
+      if (contents.getType() !== 'window') return
+      contents.setWindowOpenHandler(({ url }) => {
+        if (local(url) && new URL(url).pathname === '/api/fichier') return openCourseFile(new URL(url))
+        if (web(url)) shell.openExternal(url)
+        return { action: 'deny' }
+      })
+      contents.on('will-navigate', (event, url) => {
+        if (local(url)) return
+        event.preventDefault()
+        if (web(url)) shell.openExternal(url)
+      })
+    })
+
+    // Size and place from the last session, unless that spot is no longer on any screen.
+    const stateFile = join(app.getPath('userData'), 'fenetre.json')
+    const last = JSON.parse(await readFile(stateFile, 'utf8').catch(() => '{}'))
+    const onScreen = ({ x, y, width, height } = {}) => screen.getAllDisplays().some(({ workArea: area }) =>
+      x < area.x + area.width && x + width > area.x && y < area.y + area.height && y + height > area.y)
+    window = new BrowserWindow({
+      ...(onScreen(last.bounds) ? last.bounds : { width: 1280, height: 860 }), minWidth: 400, minHeight: 480, show: false, title: 'Blocus', icon,
+      backgroundColor: nativeTheme.shouldUseDarkColors ? '#121212' : '#f6f6f4', autoHideMenuBar: true,
+      webPreferences: secure,
+    })
+    window.once('ready-to-show', () => {
+      if (last.maximized) window.maximize()
+      window.show()
+    })
+
+    // Closing waits for the last save; if it failed, the student decides.
+    window.on('close', async event => {
+      if (closing) return
+      event.preventDefault()
+      const saved = await Promise.race([
+        window.webContents.executeJavaScript('window.blocusBeforeQuit ? window.blocusBeforeQuit() : true').catch(() => true),
+        new Promise(done => setTimeout(() => done(true), 15_000)),
+      ])
+      if (!saved) {
+        const { response } = await dialog.showMessageBox(window, {
+          type: 'warning', buttons: ['Rester', 'Quitter quand même'], defaultId: 0, cancelId: 0,
+          message: 'Tes derniers changements ne sont pas enregistrés.',
+          detail: 'Blocus n’a pas pu les écrire dans ton dossier. Reste pour voir le message dans la page, ou quitte sans les enregistrer.',
+        })
+        if (response === 0) return
+      }
+      await writeFile(stateFile, JSON.stringify({ bounds: window.getNormalBounds(), maximized: window.isMaximized() })).catch(() => {})
+      closing = true
+      window.close()
+    })
+
+    await window.loadURL(server.pageUrl)
+  }
+}

@@ -1,41 +1,77 @@
 name: CI
 
-# Every push builds both executables and runs them as a new user would (scripts/smoke.mjs):
-# the Windows job is the real Windows test.
+# Builds the two files a student downloads and runs each one as a new student would (scripts/smoke.mjs):
+# the Linux AppImage on Ubuntu 24.04 with its desktop restrictions, the Windows installer installed then started.
+# The release workflow reuses this one, so nothing is published that did not pass here.
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
 
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  test:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            file: blocus-linux-x64
-          - os: windows-latest
-            file: blocus-windows-x64.exe
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       # Actions pinned by commit (a moved tag cannot change them); Dependabot keeps them current.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 26.14.0
-
+          node-version: 24
+      - run: npm ci
       - run: npm test
-      - run: npm run build
-      - run: node scripts/smoke.mjs dist/${{ matrix.file }}
+      - run: npx electron-builder --linux --publish never
+      - name: Restrict user namespaces like Ubuntu desktop does
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+      - name: Start the AppImage as a student would
+        run: |
+          # A desktop Ubuntu has fuse3 (mounting the AppImage) and a screen; the runner gets them here.
+          sudo apt-get update -qq && sudo apt-get install -y -qq fuse3 xvfb
+          xvfb-run -a node scripts/smoke.mjs dist/blocus-linux-x64.AppImage
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: linux
+          path: |
+            dist/blocus-linux-x64.AppImage
+            dist/smoke-linux.png
+          if-no-files-found: ignore
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm test
+      - run: npx electron-builder --win --publish never
+      - name: Install as a student would (per user, no admin)
+        shell: pwsh
+        run: |
+          Start-Process -Wait -FilePath dist\blocus-windows-x64-setup.exe -ArgumentList '/S'
+          Get-Process Blocus -ErrorAction SilentlyContinue | Stop-Process -Force
+          $exe = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter Blocus.exe | Select-Object -First 1
+          if (-not $exe) { throw 'Blocus.exe was not installed' }
+          "BLOCUS_EXE=$($exe.FullName)" >> $env:GITHUB_ENV
+      - name: Start the installed app as a student would
+        run: node scripts/smoke.mjs "$env:BLOCUS_EXE"
+        shell: pwsh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: windows
+          path: |
+            dist/blocus-windows-x64-setup.exe
+            dist/smoke-win32.png
+          if-no-files-found: ignore

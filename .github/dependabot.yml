@@ -1,7 +1,11 @@
-# Keeps the commit-pinned GitHub Actions up to date.
+# Keeps the commit-pinned GitHub Actions and the build tools (Electron, electron-builder) up to date.
 version: 2
 updates:
   - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+  - package-ecosystem: npm
     directory: /
     schedule:
       interval: monthly
