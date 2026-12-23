@@ -32,7 +32,7 @@ const shot = async name => { await wait(700); writeFileSync(join(screens, `andro
 const onTop = () => shell('dumpsys', 'activity', 'activities').match(/(?:topResumedActivity|mResumedActivity|ResumedActivity)[^\n]*/)?.[0] ?? ''
 
 let page = null
-async function launch() {
+async function launch(tries = 3) {
   shell('am', 'start', '-W', '-n', `${id}/.MainActivity`)
   const pid = await until(() => spawnSync('adb', ['shell', 'pidof', id], { encoding: 'utf8' }).stdout.trim(), 'the app did not start')
   await until(() => shell('cat', '/proc/net/unix').includes(`webview_devtools_remote_${pid}`), 'the WebView cannot be driven')
@@ -43,7 +43,10 @@ async function launch() {
   const pending = new Map()
   let count = 0
   socket.onmessage = event => { const message = JSON.parse(event.data); pending.get(message.id)?.(message) }
-  const cdp = (method, params = {}) => new Promise(done => { pending.set(++count, done); socket.send(JSON.stringify({ id: count, method, params })) })
+  // Without this, a question asked to a page that has gone is never answered, and Node stops without a word.
+  let gone = false
+  socket.onclose = () => { gone = true; for (const done of pending.values()) done({ error: { message: 'the WebView hung up' } }) }
+  const cdp = (method, params = {}) => new Promise(done => { if (gone) return done({ error: { message: 'the WebView hung up' } }); pending.set(++count, done); socket.send(JSON.stringify({ id: count, method, params })) })
   page = {
     cdp,
     async evaluate(expression) {
@@ -52,7 +55,13 @@ async function launch() {
       return result.result.value
     },
   }
-  await until(() => page.evaluate('document.readyState === "complete" && document.querySelector("#view")?.childElementCount > 0'), 'the page stayed empty')
+  try {
+    await until(() => page.evaluate('document.readyState === "complete" && document.querySelector("#view")?.childElementCount > 0'), 'the page stayed empty')
+  } catch (error) {
+    // The very first start of a WebView on a new emulator can replace its page.
+    if (!gone || tries < 2) throw error
+    await launch(tries - 1)
+  }
 }
 const kill = () => shell('am', 'force-stop', id)
 const text = () => page.evaluate('document.body.innerText')
