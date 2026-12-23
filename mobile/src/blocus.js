@@ -553,7 +553,7 @@
 
   // ---------- Showing and sharing files ----------
 
-  /* global inform: the page's own dialog */
+  /* global inform, openPicture: the page's own dialogs */
   const element = (tag, props = {}, ...children) => {
     const node = Object.assign(document.createElement(tag), props)
     node.append(...children)
@@ -573,8 +573,15 @@
     if (!kind) return Natif.open({ path }).catch(() => share({ files: [uriOf(path)] })).catch(error => inform('Impossible d’ouvrir ce fichier', error.message))
     const content = element('div', { className: `viewer-content ${kind}`, tabIndex: -1 })
     const count = element('span', { className: 'muted small' })
+    let pageInSight = () => 1
+    // Any part of any page can go to the student's handwriting app, with or without a sheet.
+    const cut = element('button', { type: 'button', className: 'btn', onclick: async () => {
+      const frames = await editFrames(code, [relative], [{ path: relative, page: pageInSight(), x: 0.05, y: 0.05, w: 0.9, h: 0.4 }])
+      if (frames) openPicture({ title: relative.split('/').pop(), load: () => withPdfs(code, open => cutOut(open, frames)) })
+    } }, 'Découper')
     const dialog = element('dialog', { className: 'viewer' },
       element('header', {}, element('strong', {}, relative.split('/').pop()), count,
+        ...(kind === 'pdf' ? [cut] : []),
         element('button', { type: 'button', className: 'btn', onclick: () => share({ files: [uriOf(path)] }) }, 'Partager'),
         element('button', { type: 'button', className: 'btn', onclick: () => dialog.close() }, 'Fermer')),
       content)
@@ -586,14 +593,15 @@
     try {
       if (kind === 'image') content.append(element('img', { src: urlOf(path), alt: relative.split('/').pop() }))
       else if (kind === 'texte') content.append(element('pre', {}, await readText(path)))
-      else close = await showPdf(path, content, count, page)
+      else close = await showPdf(path, content, count, page, inSight => { pageInSight = inSight })
     } catch (error) {
       content.replaceChildren(element('p', { className: 'danger' }, `Ce fichier ne peut pas être affiché (${error.message}). Utilise « Partager » pour l’ouvrir ailleurs.`))
     }
   }
 
   // Draws only the pages near the screen: a phone cannot hold a hundred slides in memory.
-  async function showPdf(path, content, count, start) {
+  // `at` receives the function that tells which page is in sight.
+  async function showPdf(path, content, count, start, at) {
     const pdf = await openPdf(await readBytes(path))
     const first = (await pdf.getPage(1)).getViewport({ scale: 1 })
     const shape = (holder, { width, height }) => { holder.style.aspectRatio = `${width} / ${height}`; holder.style.setProperty('--ratio', width / height) }
@@ -631,6 +639,7 @@
       current = (pages.findLastIndex(page => page.getBoundingClientRect().top <= line) + 1) || 1
       count.textContent = `${current} / ${pages.length}`
     }
+    at(() => current)
     let wide = content.clientWidth
     const turned = new ResizeObserver(() => {
       if (content.clientWidth === wide) return
@@ -646,6 +655,204 @@
     pages.forEach(page => seen.observe(page))
     return () => { seen.disconnect(); turned.disconnect(); pdf.loadingTask.destroy() }
   }
+
+  // ---------- The statement of an exercise, for the student's handwriting app (stylet.mjs) ----------
+
+  const pen = () => import(new URL('stylet.js', document.baseURI))
+
+  // Runs action(open), where open(path) gives a course's PDF, read once, or null when it is not on the device.
+  async function withPdfs(code, action) {
+    const opened = new Map()
+    const open = path => {
+      if (!opened.has(path)) {
+        // A tablet cannot hold the PDFs of a whole course: the oldest one goes.
+        if (opened.size === 4) { const [oldest, pdf] = opened.entries().next().value; opened.delete(oldest); pdf.then(item => item?.loadingTask.destroy()) }
+        opened.set(path, (async () => { try { return await openPdf(await readBytes(`${courseFolder(code)}/${readPath(path)}`)) } catch { return null } })())
+      }
+      return opened.get(path)
+    }
+    try { return await action(open) } finally { for (const pdf of opened.values()) pdf.then(item => item?.loadingTask.destroy()) }
+  }
+
+  async function cutOut(open, frames) {
+    const { drawFrames } = await pen()
+    const ready = []
+    for (const frame of frames) {
+      const pdf = await open(frame.path)
+      if (!pdf || frame.page > pdf.numPages) return null
+      ready.push({ pdf, ...frame })
+    }
+    return { ...await drawFrames(ready), frames }
+  }
+
+  // The picture of an exercise: the frames the student chose, else the ones found in the PDF, else the sheet's own text
+  // (`drawSheet`, given by the page). `cuts: []` is the student's choice of that text.
+  async function statement(open, exercise, drawSheet, find = false) {
+    const { findStatement, fitFrame } = await pen()
+    if (exercise.cuts?.length && !find) {
+      const picture = await cutOut(open, exercise.cuts)
+      if (picture) return picture
+    }
+    // The first source is where the exercise comes from; the others are about its theory, or its solution.
+    const path = exercise.sources[0]?.path ?? ''
+    const wanted = extensionOf(path).toLowerCase() === '.pdf' && (find || exercise.cuts?.length !== 0)
+    const pdf = wanted ? await open(path) : null
+    if (pdf) {
+      try {
+        const found = await findStatement(pdf, exercise.title, exercise.sources.filter(source => source.path === path && source.page).map(source => source.page))
+        const frames = []
+        for (const frame of found ?? []) frames.push(await fitFrame(pdf, frame))
+        if (frames.length && frames.every(Boolean)) return await cutOut(open, frames.map(frame => ({ path, ...frame })))
+      } catch (error) { console.error(path, error.message) }
+    }
+    return { ...await drawSheet(), missing: wanted && !pdf }
+  }
+
+  // The page on the whole screen, with a frame per piece of the statement. Gives the frames, or null when nothing changes.
+  function editFrames(code, paths, start) {
+    return withPdfs(code, open => new Promise(done => {
+      const frames = start.map(frame => ({ ...frame }))
+      let current = 0
+      let result = null
+      let drawing = 0
+      const canvas = element('canvas')
+      const stage = element('div', { className: 'cut-page' }, canvas)
+      const content = element('div', { className: 'cut-room' }, stage)
+      const count = element('span', { className: 'muted small' })
+      const button = (label, onclick, props = {}) => element('button', { type: 'button', className: 'btn', onclick, ...props }, label)
+      const files = element('select', { ariaLabel: 'Fichier', onchange: () => { Object.assign(frames[current], { path: files.value, page: 1 }); show() } },
+        ...paths.map(path => element('option', { value: path }, path.split('/').pop())))
+      const turn = by => { frames[current].page += by; show() }
+      const [before, after] = [button('‹', () => turn(-1), { ariaLabel: 'Page précédente' }), button('›', () => turn(1), { ariaLabel: 'Page suivante' })]
+      const pieces = element('span', { className: 'cut-pieces' })
+      const remove = button('Retirer ce morceau', () => { frames.splice(current, 1); current = Math.max(0, current - 1); show() })
+      const dialog = element('dialog', { className: 'viewer cut' },
+        element('header', {}, ...(paths.length > 1 ? [files] : [element('strong', {}, paths[0].split('/').pop())]), before, count, after, element('span', { className: 'cut-space' }), pieces,
+          button('+ Morceau', () => {
+            const { path, page, x, w, y, h } = frames[current]
+            const below = y + h + 0.02
+            frames.push({ path, page, x, w, y: below > 0.8 ? 0.05 : below, h: 0.15 })
+            current = frames.length - 1
+            show()
+          }), remove, button('Annuler', () => dialog.close()), button('Valider', () => { result = frames; dialog.close() }, { className: 'btn primary' })),
+        content)
+
+      const place = () => {
+        stage.querySelectorAll('.cut-frame').forEach(item => item.remove())
+        frames.forEach((frame, index) => {
+          if (frame.path !== frames[current].path || frame.page !== frames[current].page) return
+          const box = element('div', { className: `cut-frame${index === current ? ' current' : ''}`, tabIndex: index === current ? 0 : -1, role: 'group', ariaLabel: 'Cadre de l’énoncé. Flèches : déplacer. Majuscule et flèches : agrandir ou réduire.' })
+          Object.assign(box.style, { left: `${frame.x * 100}%`, top: `${frame.y * 100}%`, width: `${frame.w * 100}%`, height: `${frame.h * 100}%` })
+          stage.append(box)
+        })
+        pieces.replaceChildren(...(frames.length > 1 ? frames.map((_, index) => button(String(index + 1), () => { current = index; show() }, { ariaPressed: String(index === current), ariaLabel: `Morceau ${index + 1}` })) : []))
+        remove.hidden = frames.length < 2
+      }
+      const show = () => draw().catch(error => { count.textContent = `Page illisible (${error.message})` })
+      async function draw() {
+        const turnOf = ++drawing
+        const frame = frames[current]
+        files.value = frame.path
+        const pdf = await open(frame.path)
+        if (turnOf !== drawing) return
+        if (!pdf) { count.textContent = 'Fichier absent'; before.disabled = after.disabled = true; canvas.width = 0; return place() }
+        frame.page = Math.min(Math.max(1, frame.page), pdf.numPages)
+        count.textContent = `${frame.page} / ${pdf.numPages}`
+        before.disabled = frame.page === 1
+        after.disabled = frame.page === pdf.numPages
+        const page = await pdf.getPage(frame.page)
+        const size = page.getViewport({ scale: 1 })
+        const viewport = page.getViewport({ scale: 1600 / Math.max(size.width, size.height) })
+        const drawn = element('canvas', { width: viewport.width, height: viewport.height })
+        await page.render({ canvas: drawn, viewport }).promise
+        if (turnOf !== drawing) return
+        stage.style.setProperty('--ratio', size.width / size.height)
+        Object.assign(canvas, { width: drawn.width, height: drawn.height })
+        canvas.getContext('2d').drawImage(drawn, 0, 0)
+        place()
+      }
+
+      // By an edge or a corner: resized. By its middle: moved. Elsewhere on the page: a new frame is drawn.
+      const least = 0.02
+      const within = value => Math.min(1, Math.max(0, value))
+      let letGo = null
+      stage.addEventListener('pointerdown', event => {
+        // One finger at a time; the pen takes over from the hand that rests on the screen.
+        if (!event.isPrimary || (letGo && event.pointerType !== 'pen')) return
+        event.preventDefault()
+        letGo?.()
+        const page = stage.getBoundingClientRect()
+        const at = ({ clientX, clientY }) => [(clientX - page.left) / page.width, (clientY - page.top) / page.height]
+        const [x, y] = at(event)
+        const reach = [26 / page.width, 26 / page.height]
+        const inside = ({ x: left, y: top, w, h }) => x > left - reach[0] && x < left + w + reach[0] && y > top - reach[1] && y < top + h + reach[1]
+        const here = frames.findIndex(item => item !== frames[current] && item.path === frames[current].path && item.page === frames[current].page && inside(item))
+        if (!inside(frames[current]) && here >= 0) { current = here; place(); return }
+        const frame = frames[current]
+        const from = { ...frame }
+        const drawn = !inside(from)
+        // Which edge is held, if any: a small frame keeps a middle to move it by.
+        const grab = (value, start, size, room) => { const inner = Math.min(room, size / 3); return value < start + inner ? 'start' : value > start + size - inner ? 'end' : '' }
+        const [across, down] = [grab(x, from.x, from.w, reach[0]), grab(y, from.y, from.h, reach[1])]
+        const move = moved => {
+          if (moved.pointerId !== event.pointerId) return
+          const [mx, my] = at(moved).map(within)
+          if (drawn) {
+            // A tap changes nothing: only a stroke draws a new frame.
+            if (Math.abs(mx - x) < least || Math.abs(my - y) < least) return
+            Object.assign(frame, { x: Math.min(x, mx), y: Math.min(y, my), w: Math.abs(mx - x), h: Math.abs(my - y) })
+          } else if (!across && !down) {
+            Object.assign(frame, { x: Math.min(1 - from.w, Math.max(0, from.x + mx - x)), y: Math.min(1 - from.h, Math.max(0, from.y + my - y)) })
+          } else {
+            const [right, bottom] = [from.x + from.w, from.y + from.h]
+            if (across === 'start') { frame.x = Math.min(right - least, within(from.x + mx - x)); frame.w = right - frame.x } else if (across) frame.w = Math.max(least, within(right + mx - x) - from.x)
+            if (down === 'start') { frame.y = Math.min(bottom - least, within(from.y + my - y)); frame.h = bottom - frame.y } else if (down) frame.h = Math.max(least, within(bottom + my - y) - from.y)
+          }
+          place()
+        }
+        const end = ended => {
+          if (ended && ended.pointerId !== event.pointerId) return
+          stage.removeEventListener('pointermove', move)
+          stage.removeEventListener('pointerup', end)
+          stage.removeEventListener('pointercancel', end)
+          letGo = null
+        }
+        letGo = end
+        stage.setPointerCapture(event.pointerId)
+        stage.addEventListener('pointermove', move)
+        stage.addEventListener('pointerup', end)
+        stage.addEventListener('pointercancel', end)
+      })
+      stage.addEventListener('keydown', event => {
+        const [dx, dy] = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key] ?? []
+        if (dx === undefined) return
+        event.preventDefault()
+        const frame = frames[current]
+        if (event.shiftKey) Object.assign(frame, { w: Math.min(1 - frame.x, Math.max(least, frame.w + dx / 100)), h: Math.min(1 - frame.y, Math.max(least, frame.h + dy / 100)) })
+        else Object.assign(frame, { x: Math.min(1 - frame.w, Math.max(0, frame.x + dx / 100)), y: Math.min(1 - frame.h, Math.max(0, frame.y + dy / 100)) })
+        place()
+        stage.querySelector('.current')?.focus()
+      })
+      dialog.addEventListener('close', () => { drawing++; dialog.remove(); done(result) })
+      document.body.append(dialog)
+      dialog.showModal()
+      show()
+    }))
+  }
+
+  // A file on its way to another app replaces the one before. What was copied has a folder of its own: a file shared
+  // afterwards must not delete a picture that waits for « Coller ».
+  async function outgoing(name, blob, folder = 'partage') {
+    await Filesystem.rmdir({ path: folder, directory: 'CACHE', recursive: true }).catch(() => {})
+    const path = `${folder}/${safeName(name)}`
+    await writeFile(path, blob, 'CACHE')
+    return path
+  }
+  const shareFile = async (name, blob) => share({ files: [(await Filesystem.getUri({ path: await outgoing(name, blob), directory: 'CACHE' })).uri] })
+  const png = canvas => new Promise((done, fail) => canvas.toBlob(blob => blob ? done(blob) : fail(new Error('image trop grande')), 'image/png'))
+  // On this device only: the same planner can be on a tablet that has another app.
+  const appKey = 'blocus-app-de-notes'
+  const notesApp = () => { try { return JSON.parse(localStorage.getItem(appKey)) } catch { return null } }
 
   document.addEventListener('click', event => {
     const link = event.target.closest?.('a[href]')
@@ -667,12 +874,7 @@
     get hasKey() { return hasKey },
     get keyProblem() { return keyProblem },
     // A file made by the page (export, calendar) goes out through the system's share sheet.
-    async save(name, type, content) {
-      await Filesystem.rmdir({ path: 'partage', directory: 'CACHE', recursive: true }).catch(() => {})
-      const path = `partage/${safeName(name)}`
-      await writeFile(path, new Blob([content], { type }), 'CACHE')
-      await share({ files: [(await Filesystem.getUri({ path, directory: 'CACHE' })).uri] })
-    },
+    save: (name, type, content) => shareFile(name, new Blob([content], { type })),
     // The question, and the course's files it is about, to the AI app the student already has.
     async send(prompt, code, paths) {
       const files = []
@@ -681,6 +883,21 @@
         if (await info(path)) files.push(uriOf(path))
       }
       await share({ text: prompt, dialogTitle: 'Envoyer à ton IA', ...(files.length && { files }) })
+    },
+    pen: {
+      withPdfs, statement, editFrames,
+      // One new name each time: an app can keep the picture it has already seen under a name.
+      async copy(canvas) { await Natif.copyImage({ path: await outgoing(`enonce-${Date.now()}.png`, await png(canvas), 'stylet') }) },
+      share: async (name, content) => shareFile(name, content instanceof Blob ? content : await png(content)),
+      // Android only: an app that is not in the share sheet can still open a file saved on the device. False: cancelled.
+      saveAs: ios ? null : async (name, blob) => (await Natif.saveAs({ path: await outgoing(name, blob), type: blob.type })).saved,
+      // iOS tells no app which others are there.
+      apps: ios ? null : async () => (await Natif.apps()).apps,
+      get app() { return notesApp() },
+      set app(value) { localStorage.setItem(appKey, JSON.stringify(value)) },
+      openApp: () => Natif.launch({ id: notesApp().id }),
+      worksheet: async options => (await pen()).startWorksheet(options),
+      drawElement: async node => (await pen()).drawElement(node),
     },
     present: async (code, relative) => { try { return Boolean(await info(`${courseFolder(code)}/${readPath(relative)}`)) } catch { return false } },
   }

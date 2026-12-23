@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import assert from 'node:assert/strict'
 import { recent, startSites } from '../../scripts/fake-sites.mjs'
-import { desktopExport, slides } from './fixtures.mjs'
+import { desktopExport, exercises, slides } from './fixtures.mjs'
 
 const [apk] = process.argv.slice(2)
 if (!apk) throw new Error('Usage: node tests/android.mjs <app.apk>')
@@ -210,6 +210,65 @@ try {
   await sees('2 / 3')
   await shot('09-pdf')
   back()
+
+  step('an exercise for the handwriting app')
+  await goTo('#/cours/ESSAI1', 'Ajouter un fichier')
+  await give('.section-head input[type=file]', 'exercices.pdf', exercises())
+  await until(() => /ESSAI1\/Chapitre 1\/exercices\.pdf/.test(files()), 'the exercises did not go where the sheet cites them')
+  await goTo('#/academy/ESSAI1/exo/tp', 'Faire au stylet')
+  await click('Faire au stylet')
+  await sees('Ajuster le cadre')
+  await shot('09-stylet')
+  // With a finger: the lower edge goes down.
+  await click('Ajuster le cadre')
+  await until(() => page.evaluate('document.querySelector(".cut-frame.current")?.offsetWidth > 0'), 'no frame on the page')
+  const frame = () => page.evaluate('(() => { const { left, right, bottom, height } = document.querySelector(".cut-frame.current").getBoundingClientRect(); return { x: (left + right) / 2, y: bottom, height } })()')
+  const held = await frame()
+  for (const [type, down] of [['touchStart', 0], ['touchMove', 20], ['touchMove', 40]]) await page.cdp('Input.dispatchTouchEvent', { type, touchPoints: [{ x: held.x, y: held.y + down }] })
+  await page.cdp('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  assert.ok(Math.abs((await frame()).height - held.height - 40) < 2, 'the frame did not follow the finger')
+  await shot('09-stylet-cadre')
+  await click('Valider')
+  await until(() => page.evaluate('data.courses[0].academy.exercises.find(item => item.id === "tp").cuts?.length === 1'), 'the frame was not kept')
+  await until(() => page.evaluate('document.querySelector(".pen-picture canvas")?.width > 1000'), 'the picture was not drawn again')
+  // The app to write in, among those of this phone: its settings stand in for one.
+  await click('Copier et ouvrir mon app')
+  await sees('Dans quelle app écris-tu ?')
+  await page.evaluate('(() => { const list = document.querySelector(\'select[aria-label="App"]\'); if (list.options.length < 3) throw new Error("few apps: " + list.options.length); list.value = "com.android.settings"; if (!list.value) throw new Error("app not listed") })()')
+  await click('Choisir', '[...document.querySelectorAll("dialog")].at(-1)')
+  await until(() => onTop().includes('com.android.settings'), 'the chosen app did not open')
+  const [copied] = shell('ls', `/data/data/${id}/cache/stylet`).trim().split('\n')
+  assert.match(execFileSync('adb', ['exec-out', 'cat', `/data/data/${id}/cache/stylet/${copied}`], { encoding: 'latin1', maxBuffer: 64 << 20 }), /^.PNG/, 'the copied file is no picture')
+  back()
+  await until(() => onTop().includes(id), 'Blocus did not come back')
+  await sees('Énoncé copié')
+  // Pasted for real, through the system's clipboard.
+  await page.evaluate(`(() => {
+    const field = document.createElement('textarea')
+    document.querySelector('dialog').append(field)
+    field.addEventListener('paste', event => { window.pasted = [...event.clipboardData.items].map(item => item.type).join() })
+    field.focus() })()`)
+  shell('input', 'keyevent', 'KEYCODE_PASTE')
+  assert.equal(await until(() => page.evaluate('window.pasted'), 'nothing was pasted'), 'image/png')
+  await page.evaluate('document.querySelector("dialog").close(); true')
+
+  step('a series of exercises in one PDF')
+  await goTo('#/academy/ESSAI1', 'Exercices au stylet')
+  await click('Exercices au stylet')
+  await page.evaluate(`(() => { const list = document.querySelector('dialog select'); list.value = [...list.options].find(option => option.text.startsWith('Tous les')).value; list.dispatchEvent(new Event('change')) })()`)
+  await click('Créer le PDF')
+  await sees('PDF prêt : 2 énoncés, 2 pages. 1 avec le texte de la fiche.')
+  await shot('09-stylet-serie')
+  await click('Enregistrer sur l’appareil')
+  await until(() => /documentsui/i.test(onTop()), 'the window to save a file did not open')
+  const button = () => shell('rm -f /sdcard/ecran.xml; uiautomator dump /sdcard/ecran.xml > /dev/null 2>&1; cat /sdcard/ecran.xml 2> /dev/null || true')
+    .match(/text="SAVE"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/i)?.slice(1).map(Number)
+  const [left1, top1, right1, bottom1] = await until(button, 'no button to save the file')
+  shell('input', 'tap', String((left1 + right1) / 2), String((top1 + bottom1) / 2))
+  await sees('PDF enregistré.')
+  assert.match(shell('cat /sdcard/Download/ESSAI1*.pdf /sdcard/Documents/ESSAI1*.pdf 2> /dev/null | head -c 8 || true'), /^%PDF-1/, 'the saved file is no PDF')
+  await page.evaluate('document.querySelector("dialog").close(); true')
+  await goTo('#/academy/ESSAI1/notion/arbre', 'Expliquer avec l’IA')
 
   step('the AI without a key: the share sheet')
   await click('Expliquer avec l’IA')

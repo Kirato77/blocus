@@ -482,6 +482,7 @@
       academy: '<path d="M2 9.5l10-5 10 5-10 5z"/><path d="M6 11.5v4.5c0 1.5 2.7 3 6 3s6-1.5 6-3v-4.5"/>',
       settings: '<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
       ai: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/>',
+      pen: '<path d="M4 20l1-4.5L16.3 4.2a2 2 0 0 1 3 0l.5.5a2 2 0 0 1 0 3L8.5 19z"/><path d="M14 6.5l3.5 3.5"/>',
       system: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
       light: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2.5 12h2M19.5 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
       dark: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
@@ -1439,6 +1440,8 @@
           h('li', {}, 'Pour le retour, fais l’inverse : Exporter ici, Importer sur l’ordinateur.')),
         h('p', { class: 'muted small' }, 'Les PDF et les autres fichiers du cours ne sont pas dans l’export : reprends-les en ligne avec « Tout télécharger », ou ajoute-les depuis la page du cours.'),
         h('p', { class: 'muted small' }, 'Tes données sont dans l’espace privé de l’app : la désinstaller les efface. Exporte-les avant.'),
+        mobile.pen.apps && h('div', { class: 'row' }, h('span', {}, `App pour écrire au stylet : ${mobile.pen.app?.label ?? 'pas encore choisie'}.`),
+          h('button', { type: 'button', class: 'btn', onclick: () => chooseNotesApp().then(render) }, 'Choisir')),
         h('div', {}, h('button', { type: 'button', class: 'btn', onclick: chooseBackup }, 'Restaurer une copie de sauvegarde')))
     }
 
@@ -2210,6 +2213,14 @@
       const text = item => typeof item === 'string' ? item : item == null ? '' : String(item)
       const sources = items => list(items).filter(source => source && typeof source.path === 'string')
         .map(source => ({ path: source.path, page: Number.isInteger(Number(source.page)) && Number(source.page) > 0 ? Number(source.page) : null, label: text(source.label) }))
+      // Where the statement is in the course's PDF, chosen on a tablet, in fractions of the page. An empty list: the student
+      // prefers the sheet's own text. Nothing at all: Blocus looks for it.
+      const cuts = items => {
+        if (!Array.isArray(items)) return {}
+        const sure = items.filter(cut => isObject(cut) && typeof cut.path === 'string' && Number.isInteger(cut.page) && cut.page > 0
+          && [cut.x, cut.y, cut.w, cut.h].every(value => typeof value === 'number' && value >= 0 && value <= 1) && cut.w > 0 && cut.h > 0)
+        return items.length && !sure.length ? {} : { cuts: sure.slice(0, 20).map(({ path, page, x, y, w, h }) => ({ path, page, x, y, w, h })) }
+      }
       return {
         concepts: list(value?.concepts).filter(item => item && typeof item.title === 'string' && typeof item.id === 'string').map(item => ({
           id: item.id, chapter: text(item.chapter), title: item.title,
@@ -2222,7 +2233,7 @@
           statement: text(item.statement),
           steps: list(item.steps).map(step => typeof step === 'string' ? { title: '', text: step } : { title: text(step?.title), text: text(step?.text) }).filter(step => step.text || step.title),
           concepts: list(item.concepts).filter(id => typeof id === 'string'),
-          sources: sources(item.sources),
+          sources: sources(item.sources), ...cuts(item.cuts),
         })),
       }
     }
@@ -2913,7 +2924,8 @@
           bar(understood, concepts.length),
           h('div', { class: 'actions' },
             due.length > 0 && h('button', { type: 'button', class: 'btn primary', onclick: () => update(() => reviewDue(course, due)) }, `Réviser maintenant (${due.length})`),
-            h('button', { type: 'button', class: `btn${due.length || next ? '' : ' primary'}`, onclick: () => startQuiz(course, concepts, 'Tout le cours') }, 'M’interroger'))),
+            h('button', { type: 'button', class: `btn${due.length || next ? '' : ' primary'}`, onclick: () => startQuiz(course, concepts, 'Tout le cours') }, 'M’interroger'),
+            mobile && exercises.length > 0 && h('button', { type: 'button', class: 'btn', onclick: () => openSeries(course) }, icon('pen'), 'Exercices au stylet'))),
         next && h('div', { class: 'resume' },
           h('span', { class: 'muted small' }, understood ? 'Reprendre où tu en es' : 'Par où commencer'),
           h('strong', {}, inline(next[1].title)),
@@ -3038,6 +3050,7 @@
           h('h2', {}, inline(exercise.title)),
           h('p', { class: 'muted small' }, h('span', { class: 'pill' }, exerciseKinds[exercise.kind]), ' ', h('span', { class: `status ${statusClass(state)}` }), ` ${statusLabel(state)}`),
           h('div', { class: 'actions' },
+            mobile && h('button', { type: 'button', class: 'btn', onclick: () => openPen(course, exercise) }, icon('pen'), 'Faire au stylet'),
             h('button', { type: 'button', class: 'btn', onclick: () => hint(shown - 1) }, icon('ai'), 'Un indice de l’IA'),
             h('button', { type: 'button', class: 'link-btn small', onclick: () => go('edit-exercise', exercise.id) }, 'Modifier'))),
         exercise.statement && h('div', { class: 'lead' }, rich(exercise.statement, course)),
@@ -3060,6 +3073,168 @@
           h('div', { class: 'links' }, exercise.concepts.map(id => course.academy.concepts.find(entry => entry.id === id)).filter(Boolean)
             .map(entry => h('button', { type: 'button', class: 'link-btn', onclick: () => go('concept', entry.id) }, inline(entry.title))))),
         pager(course, exercise.id))
+    }
+
+    // ---------- Exercises written by hand in another app (phones and tablets) ----------
+
+    const withoutMarks = title => title.replace(/[`*]/g, '')
+
+    // The app the student writes in, among those of the device. Gives false when nothing was chosen.
+    async function chooseNotesApp() {
+      const apps = await mobile.pen.apps()
+      const choice = h('select', { 'aria-label': 'App', autofocus: true }, h('option', { value: '' }, 'Aucune : je l’ouvre moi-même'),
+        apps.map(app => h('option', { value: app.id, selected: app.id === mobile.pen.app?.id }, app.label)))
+      if (await modal([h('h2', {}, 'Dans quelle app écris-tu ?'), h('p', { class: 'muted small' }, 'Nebo, Goodnotes, Samsung Notes… Blocus l’ouvrira après avoir copié l’énoncé.'), choice, dialogButtons('Annuler', 'Choisir')]) !== 'ok') return false
+      const app = apps.find(item => item.id === choice.value)
+      mobile.pen.app = { id: app?.id ?? '', label: app?.label ?? 'aucune' }
+      return true
+    }
+
+    // The text of a sheet, laid out off the screen and drawn as a picture.
+    async function drawSheet(course, exercise) {
+      const sheet = h('div', { class: 'pen-sheet', 'aria-hidden': 'true' }, h('h2', {}, inline(exercise.title)), rich(exercise.statement, course))
+      document.body.append(sheet)
+      try {
+        sheet.getBoundingClientRect()
+        await Promise.all([document.fonts.ready, ...[...sheet.querySelectorAll('img')].map(image => image.decode().catch(() => {}))])
+        return { ...await mobile.pen.drawElement(sheet), frames: [] }
+      } finally { sheet.remove() }
+    }
+
+    // Shows the picture that load() gives, and sends it. `tools(picture, show)` gives more buttons for it.
+    function openPicture({ title, load, tools = () => [] }) {
+      const { pen } = mobile
+      let picture = null
+      const place = h('div', { class: 'pen-picture' })
+      const note = h('p', { class: 'muted small', role: 'status' })
+      const more = h('div', { class: 'actions', style: 'margin-top: 0' })
+      const copyLabel = () => pen.app?.id ? `Copier et ouvrir ${pen.app.label}` : pen.apps && !pen.app ? 'Copier et ouvrir mon app' : 'Copier l’image'
+      const copy = h('button', { type: 'button', class: 'btn primary', onclick: async () => {
+        try {
+          if (pen.apps && !pen.app && !await chooseNotesApp()) return
+          copy.textContent = copyLabel()
+          await pen.copy(picture.canvas)
+          note.textContent = 'Énoncé copié. Dans ton app : appui long sur la page, puis « Coller ».'
+        } catch (error) { note.textContent = `Copie impossible (${error.message}). Essaie « Partager ».`; return }
+        if (pen.app?.id) await pen.openApp().catch(() => { note.textContent = `Énoncé copié, mais ${pen.app.label} ne s’ouvre pas. Ouvre ton app toi-même, ou choisis-en une autre dans Réglages.` })
+      } }, copyLabel())
+      const share = h('button', { type: 'button', class: 'btn', onclick: () => pen.share(`${safeName(withoutMarks(title)).slice(0, 80)}.png`, picture.canvas).catch(error => { note.textContent = `Partage impossible (${error.message}).` }) }, 'Partager')
+      const show = async () => {
+        copy.disabled = share.disabled = true
+        place.replaceChildren(h('p', { class: 'muted' }, 'Je prépare l’énoncé…'))
+        more.replaceChildren()
+        note.textContent = ''
+        picture = await load().catch(error => { console.error(error); return null })
+        if (picture) picture.canvas.setAttribute('aria-label', `Énoncé : ${withoutMarks(title)}`)
+        place.replaceChildren(picture?.canvas ?? h('p', { class: 'danger' }, 'Image impossible : le PDF est absent ou illisible.'))
+        copy.disabled = share.disabled = !picture
+        if (picture?.missing) note.textContent = 'Le PDF de cet exercice n’est pas sur ton appareil : voici le texte de la fiche. Reprends le PDF avec « Tout télécharger » ou « Ajouter un fichier », sur la page du cours.'
+        more.replaceChildren(...tools(picture, show).filter(Boolean))
+      }
+      const dialog = h('dialog', { class: 'ai-dialog', onclose: () => dialog.remove() },
+        h('div', { class: 'stack', style: 'gap: 12px' },
+          h('div', { class: 'section-head' }, h('h2', {}, inline(title)), h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Fermer', onclick: () => dialog.close() }, '×')),
+          place, h('div', { class: 'actions', style: 'margin-top: 0' }, copy, share), more, note))
+      document.body.append(dialog)
+      dialog.showModal()
+      show()
+    }
+
+    function openPen(course, exercise) {
+      // The planner can be read again while another app is in front: always the sheet it holds now.
+      const live = () => findCourse(course.code)?.academy.exercises.find(entry => entry.id === exercise.id) ?? exercise
+      const keep = cuts => { live().cuts = cuts; if (!cuts) delete live().cuts; save() }
+      let find = false
+      openPicture({
+        title: exercise.title,
+        load: () => mobile.pen.withPdfs(course.code, open => mobile.pen.statement(open, live(), () => drawSheet(course, live()), find)),
+        tools: (picture, show) => {
+          const cut = async () => {
+            const paths = [...new Set([...exercise.sources, ...course.files].map(source => source.path).filter(path => /\.pdf$/i.test(path)))]
+            const present = []
+            for (const path of paths) if (await mobile.present(course.code, path)) present.push(path)
+            if (!present.length) return inform('Aucun PDF', 'Aucun PDF de ce cours n’est sur ton appareil. Sur la page du cours : « Tout télécharger » ou « Ajouter un fichier ».')
+            const page = exercise.sources.find(source => source.path === present[0])?.page ?? 1
+            const start = picture?.frames.length ? picture.frames : [{ path: present[0], page, x: 0.05, y: 0.05, w: 0.9, h: 0.4 }]
+            const frames = await mobile.pen.editFrames(course.code, present, start)
+            if (frames) { keep(frames); show() }
+          }
+          const button = (label, onclick) => h('button', { type: 'button', class: 'btn', onclick }, label)
+          return picture?.frames.length
+            ? [button('Ajuster le cadre', cut), button('Prendre le texte de la fiche', () => { keep([]); show() })]
+            : [button('Découper dans le PDF', cut), live().cuts && button('Chercher dans le PDF', () => { keep(null); show() })]
+        },
+      })
+    }
+
+    // Several exercises in one PDF, each with room to write: imported once in the app.
+    function openSeries(course) {
+      const { exercises } = course.academy
+      const planned = [...(studyPlan().days.get(today())?.values() ?? [])].filter(share => share.course === course).flatMap(share => share.items).filter(([kind]) => kind === 'exercise').map(([, entry]) => entry)
+      const groups = [
+        ['Au programme aujourd’hui', planned],
+        ['Pas encore réussis', exercises.filter(entry => stateOf(course, entry.id).status !== 'compris')],
+        ['Tous les exercices', exercises],
+        ...chaptersOf(course).map(chapter => [chapter, exercises.filter(entry => (entry.chapter || 'Sans chapitre') === chapter)]),
+      ].filter(([, items]) => items.length)
+      const boxes = new Map(exercises.map(entry => [entry, h('input', { type: 'checkbox', checked: groups[0][1].includes(entry), onchange: () => count() })]))
+      const group = h('select', { onchange: () => { for (const [entry, box] of boxes) box.checked = groups[group.value][1].includes(entry); count() } },
+        groups.map(([label, items], index) => h('option', { value: index }, `${label} (${items.length})`)))
+      const ruling = h('select', {}, Object.entries({ quadrille: 'Quadrillé', ligne: 'Ligné', blanc: 'Blanc' }).map(([value, label]) => h('option', { value }, label)))
+      const extra = h('select', {}, ['Aucune', '1 par exercice', '2 par exercice'].map((label, value) => h('option', { value }, label)))
+      const note = h('p', { class: 'muted small', role: 'status' })
+      const ready = h('div', { class: 'actions', style: 'margin-top: 0' })
+      let closed = false
+      const make = h('button', { type: 'button', class: 'btn primary', onclick: async () => {
+        const chosen = exercises.filter(entry => boxes.get(entry).checked)
+        make.disabled = true
+        ready.replaceChildren()
+        try {
+          const sheet = await mobile.pen.worksheet({ ruling: ruling.value, extra: Number(extra.value) })
+          let [texts, missing] = [0, 0]
+          await mobile.pen.withPdfs(course.code, async open => {
+            for (const [index, entry] of chosen.entries()) {
+              if (closed) return
+              note.textContent = `Énoncé ${index + 1} sur ${chosen.length}…`
+              const picture = await mobile.pen.statement(open, entry, () => drawSheet(course, entry))
+              if (!picture.frames.length) texts++
+              if (picture.missing) missing++
+              await sheet.add(picture.canvas, picture.scale, picture.frames.length ? withoutMarks(entry.title) : '')
+              // A tablet has little memory for pictures: one at a time.
+              picture.canvas.width = 0
+            }
+          })
+          if (closed) return
+          const file = sheet.finish()
+          const name = `${safeName(course.code)} - exercices.pdf`
+          const done = `PDF prêt : ${plural(chosen.length, 'énoncé')}, ${plural(sheet.pages, 'page')}.${texts ? ` ${texts} avec le texte de la fiche.` : ''}${missing ? ` ${plural(missing, 'PDF')} du cours ${missing > 1 ? 'manquent' : 'manque'} sur ton appareil.` : ''}`
+          note.textContent = done
+          const failed = error => { note.textContent = `${done} Envoi impossible (${error.message}).` }
+          ready.replaceChildren(...[
+            h('button', { type: 'button', class: 'btn primary', onclick: () => mobile.pen.share(name, file).catch(failed) }, 'Envoyer à mon app'),
+            mobile.pen.saveAs && h('button', { type: 'button', class: 'btn', onclick: () => mobile.pen.saveAs(name, file).then(saved => { if (saved) note.textContent = 'PDF enregistré. Dans ton app, importe-le depuis ses propres menus.' }, failed) }, 'Enregistrer sur l’appareil'),
+          ].filter(Boolean))
+        } catch (error) { note.textContent = `PDF impossible (${error.message}).` } finally { make.disabled = false }
+      } })
+      const count = () => {
+        const chosen = [...boxes.values()].filter(box => box.checked).length
+        make.textContent = chosen ? `Créer le PDF (${plural(chosen, 'exercice')})` : 'Choisis des exercices'
+        make.disabled = !chosen
+        ready.replaceChildren()
+        note.textContent = ''
+      }
+      for (const field of [ruling, extra]) field.onchange = count
+      const dialog = h('dialog', { class: 'ai-dialog', onclose: () => { closed = true; dialog.remove() } },
+        h('div', { class: 'stack', style: 'gap: 12px', ...color(course) },
+          h('div', { class: 'section-head' }, h('h2', {}, 'Exercices au stylet'), h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Fermer', onclick: () => dialog.close() }, '×')),
+          h('p', { class: 'muted small' }, 'Un PDF avec un énoncé par page et de la place pour écrire, à ouvrir dans Nebo, Goodnotes, Samsung Notes… Les solutions n’y sont pas.'),
+          h('label', { class: 'field-label' }, 'Lesquels', group),
+          h('div', { class: 'check-list pen-list' }, exercises.map(entry => h('label', {}, boxes.get(entry), h('span', {}, inline(entry.title))))),
+          h('div', { class: 'grid-form' }, h('label', { class: 'field-label' }, 'Papier', ruling), h('label', { class: 'field-label' }, 'Pages en plus', extra)),
+          h('div', { class: 'actions', style: 'margin-top: 0' }, make), note, ready))
+      count()
+      document.body.append(dialog)
+      dialog.showModal()
     }
 
     // ---------- Quiz ----------

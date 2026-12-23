@@ -13,6 +13,7 @@ class NatifPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentInteractionControllerD
         CAPPluginMethod(name: "getKey", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "removeKey", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "open", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "copyImage", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "site", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "evaluate", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "showSite", returnType: CAPPluginReturnPromise),
@@ -83,6 +84,17 @@ class NatifPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentInteractionControllerD
 
     func documentInteractionControllerViewControllerForPreview(_ controller: UIDocumentInteractionController) -> UIViewController {
         bridge?.viewController ?? UIViewController()
+    }
+
+    /// The picture itself, for « Coller » in another app.
+    @objc func copyImage(_ call: CAPPluginCall) {
+        let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent(call.getString("path") ?? "")
+        do {
+            UIPasteboard.general.setData(try Data(contentsOf: file), forPasteboardType: "public.png")
+            call.resolve()
+        } catch {
+            call.reject(error.localizedDescription, nil, error)
+        }
     }
 
     /// Opens an address in the web view of the student's sites, and answers once it is loaded.

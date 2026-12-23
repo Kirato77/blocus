@@ -72,3 +72,28 @@ input[type="checkbox"] { width: 22px; height: 22px; }
 @font-face { font-family: "Blocus petites lettres"; src: url(polices/noto-serif-latin-ext.woff2); }
 @font-face { font-family: "Blocus indices"; src: url(polices/noto-serif-math.woff2); }
 code.math { font-family: "STIX Two Math", "Blocus petites lettres", "Blocus indices", serif; }
+
+/* Cutting a statement out of a page */
+.viewer.cut header { flex-wrap: wrap; }
+.viewer.cut select { max-width: 40vw; }
+.cut-space { flex: 1; }
+.cut-pieces { display: flex; gap: 4px; }
+.cut-pieces .btn { min-width: 44px; }
+.cut-pieces .btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.cut-room { display: grid; place-items: center; min-height: 0; padding: 26px 26px calc(26px + var(--bottom)); container-type: size; background: var(--sunken); }
+.cut-page { --fit: min(100cqw, 100cqh * var(--ratio, .7)); position: relative; width: var(--fit); aspect-ratio: var(--ratio, .7); background: #fff; touch-action: none; user-select: none; -webkit-user-select: none; clip-path: inset(-26px); }
+.cut-page canvas { display: block; width: 100%; height: 100%; }
+.cut-frame { position: absolute; box-sizing: border-box; border: 2px dashed #2d5a47; }
+.cut-frame.current { border-style: solid; outline: none; box-shadow: 0 0 0 200vmax rgb(0 0 0 / .8); cursor: move; }
+.cut-frame.current:focus-visible { border-width: 4px; }
+/* The corners to take, big enough for a finger. */
+.cut-frame.current::before, .cut-frame.current::after { content: ""; position: absolute; width: 18px; height: 18px; border-radius: 50%; background: #2d5a47; border: 3px solid #fff; }
+.cut-frame.current::before { left: -23px; top: -23px; }
+.cut-frame.current::after { right: -23px; bottom: -23px; }
+.pen-picture { display: grid; place-items: center; min-height: 120px; max-height: 52dvh; overflow: auto; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: #333; }
+.pen-picture canvas { display: block; max-width: 100%; height: auto; }
+/* Drawn off the screen, black on white whatever the theme. */
+.pen-sheet { position: fixed; left: -4000px; top: 0; width: 640px; box-sizing: border-box; padding: 12px 16px 16px; background: #fff; color: #111; font-size: 17px; line-height: 1.5; }
+.pen-sheet h2 { font-size: 18px; margin-bottom: 8px; }
+.pen-sheet figure.rich img { border: 0; }
+.pen-list { max-height: 34dvh; overflow: auto; }

@@ -107,6 +107,8 @@ try {
         calendarFile()
       } catch (error) { problems.push(name + ': ' + error.message) }
     }
+    const cut = { path: 'a.pdf', page: 1, x: 0, y: 0.5, w: 1, h: 0.25 }
+    const cutsOf = (name, cuts) => { open(name, { academy: { concepts: [], exercises: [{ id: 'e', title: 'E', cuts }] } }); return data.courses[0].academy.exercises[0].cuts }
     for (const value of bad) {
       const name = JSON.stringify(value)
       for (const key of ['title', 'hue', 'exams', 'links', 'files', 'pages', 'tasks', 'academy', 'academyState', 'planned', 'notes']) open(key + ' ' + name, { [key]: value })
@@ -115,7 +117,10 @@ try {
       open('state ' + name, { academyState: { a: value } })
       for (const key of ['daysOff', 'minutesConcept', 'maxHours', 'sites', 'title']) open('setting ' + key + ' ' + name, {}, { [key]: value })
       open('day off ' + name, {}, { daysOff: [value] })
+      for (const key of Object.keys(cut)) if (cutsOf('cut ' + key + ' ' + name, [{ ...cut, [key]: value }])?.some(item => typeof item[key] !== typeof cut[key])) problems.push('cut ' + key + ' ' + name + ' kept')
+      cutsOf('cuts ' + name, value)
     }
+    if (JSON.stringify([cutsOf('good cut', [cut]), cutsOf('no cut', [])]) !== JSON.stringify([[cut], []])) problems.push('a good cut is lost')
     open('link', { links: [{ label: 'x', url: 'javascript:alert(1)' }] })
     Object.assign(ui, { view: 'courses', editing: null })
     render()

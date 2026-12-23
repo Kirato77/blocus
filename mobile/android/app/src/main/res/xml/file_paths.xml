@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Course files, exports, and the camera's picture: nothing else can be shared. -->
+    <!-- Course files, exports, statements for a handwriting app, and the camera's picture: nothing else can be shared. -->
     <files-path name="cours" path="blocus/" />
     <cache-path name="partage" path="partage/" />
+    <cache-path name="stylet" path="stylet/" />
     <external-files-path name="photos" path="Pictures/" />
 </paths>

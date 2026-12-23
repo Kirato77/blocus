@@ -1,25 +1,43 @@
 package io.github.kirato77.blocus;
 
+import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
 import android.view.ViewGroup;
 import android.webkit.MimeTypeMap;
+import androidx.activity.result.ActivityResult;
 import androidx.core.content.FileProvider;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -27,7 +45,7 @@ import javax.crypto.spec.GCMParameterSpec;
 import org.json.JSONException;
 import org.json.JSONTokener;
 
-/** What the page cannot do by itself: atomic writes, a safe place for the API key, opening a file in another app, the student's sites. */
+/** What the page cannot do by itself: atomic writes, a safe place for the API key, files for other apps, the student's sites. */
 @CapacitorPlugin(name = "Natif")
 public class NatifPlugin extends Plugin {
 
@@ -132,6 +150,85 @@ public class NatifPlugin extends Plugin {
         }
     }
 
+    /** The picture itself, for « Coller » in another app: a lasting copy of the file, readable by the app that pastes it. */
+    @PluginMethod
+    public void copyImage(PluginCall call) {
+        try {
+            ClipboardManager clipboard = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+            clipboard.setPrimaryClip(ClipData.newUri(getContext().getContentResolver(), "Énoncé", shared(call)));
+            call.resolve();
+        } catch (Exception error) {
+            call.reject(String.valueOf(error.getMessage()), error);
+        }
+    }
+
+    /** The apps the student can open, by name; the ones that take a picture first, since a handwriting app is one of them. */
+    @PluginMethod
+    public void apps(PluginCall call) {
+        PackageManager manager = getContext().getPackageManager();
+        Set<String> takers = new HashSet<>();
+        for (ResolveInfo info : manager.queryIntentActivities(new Intent(Intent.ACTION_SEND).setType("image/png"), 0)) {
+            takers.add(info.activityInfo.packageName);
+        }
+        Map<String, String> labels = new TreeMap<>();
+        for (ResolveInfo info : manager.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)) {
+            labels.put(info.activityInfo.packageName, info.loadLabel(manager).toString());
+        }
+        labels.remove(getContext().getPackageName());
+        List<String> ids = new ArrayList<>(labels.keySet());
+        ids.sort(Comparator.comparing((String id) -> !takers.contains(id)).thenComparing(labels::get, String.CASE_INSENSITIVE_ORDER));
+        JSArray apps = new JSArray();
+        for (String id : ids) apps.put(new JSObject().put("id", id).put("label", labels.get(id)));
+        call.resolve(new JSObject().put("apps", apps));
+    }
+
+    /** Next to Blocus when the screen is already shared between two apps, in its place otherwise. */
+    @PluginMethod
+    public void launch(PluginCall call) {
+        Intent intent = getContext().getPackageManager().getLaunchIntentForPackage(call.getString("id", ""));
+        if (intent == null) {
+            call.reject("app introuvable");
+            return;
+        }
+        if (getActivity().isInMultiWindowMode()) intent.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT);
+        getActivity().startActivity(intent);
+        call.resolve();
+    }
+
+    /** Where the student wants it, in the system's own window: for an app that only opens files from its own menus. */
+    @PluginMethod
+    public void saveAs(PluginCall call) {
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(call.getString("type", "application/pdf"))
+            .putExtra(Intent.EXTRA_TITLE, cached(call).getName());
+        try {
+            startActivityForResult(call, intent, "savedAs");
+        } catch (Exception error) {
+            call.reject(String.valueOf(error.getMessage()), error);
+        }
+    }
+
+    @ActivityCallback
+    private void savedAs(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        Uri target = result.getData() == null ? null : result.getData().getData();
+        if (result.getResultCode() != Activity.RESULT_OK || target == null) {
+            call.resolve(new JSObject().put("saved", false));
+            return;
+        }
+        try (
+            InputStream input = new FileInputStream(cached(call));
+            OutputStream output = getContext().getContentResolver().openOutputStream(target, "w")
+        ) {
+            byte[] piece = new byte[65536];
+            for (int count; (count = input.read(piece)) > 0; ) output.write(piece, 0, count);
+            call.resolve(new JSObject().put("saved", true));
+        } catch (Exception error) {
+            call.reject(String.valueOf(error.getMessage()), error);
+        }
+    }
+
     private SitePanel site;
 
     /** Opens an address in the web view of the student's sites, and answers once it is loaded. */
@@ -195,6 +292,14 @@ public class NatifPlugin extends Plugin {
 
     private File file(PluginCall call) {
         return new File(getContext().getFilesDir(), call.getString("path", ""));
+    }
+
+    private File cached(PluginCall call) {
+        return new File(getContext().getCacheDir(), call.getString("path", ""));
+    }
+
+    private Uri shared(PluginCall call) {
+        return FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", cached(call));
     }
 
     private SharedPreferences store() {

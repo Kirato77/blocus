@@ -7,6 +7,7 @@ Planificateur de blocus qui tourne sur ton PC, ton téléphone et ta tablette, m
 - tes examens et ce qu'il faut voir chaque jour ;
 - des fiches de révision avec quiz ;
 - les fichiers de tes cours et les anciens examens, cherchés en ligne et rangés au même endroit ;
+- sur une tablette, tes exercices envoyés dans ton app d'écriture (Nebo, Goodnotes, Samsung Notes…) ;
 - une IA qui s'appuie sur tes slides.
 
 Tes données restent sur ton appareil : sur un ordinateur, dans un dossier que tu choisis. Il n'y a ni compte ni serveur en ligne.
@@ -150,6 +151,20 @@ Les PDF et les autres fichiers du cours ne sont pas dans l'export : « Tout tél
 - **Désinstaller l'app efface tes données** : exporte-les avant.
 - **Mises à jour** : l'app te prévient quand une nouvelle version est sortie, et tu l'installes toi-même.
 
+### Faire ses exercices au stylet
+
+Blocus prépare l'énoncé, tu écris dans l'app que tu aimes : Nebo (devenu MyScript Notes), Goodnotes, Samsung Notes ou une autre.
+
+**Un exercice.** Sur sa fiche, touche « Faire au stylet ». Blocus cherche l'énoncé dans le PDF cité par la fiche et le découpe, sans la solution.
+1. Touche « Copier et ouvrir ». La première fois, choisis ton app dans la liste (à changer dans Réglages → Sur cet appareil). Sur iPhone et iPad, « Copier l'image », puis ouvre ton app toi-même.
+2. Dans ton app : appui long sur la page, puis « Coller ». Avec l'écran partagé en deux, Blocus et ton app restent côte à côte.
+
+Le cadre n'est pas bon ? « Ajuster le cadre » : tire un bord ou un coin avec le doigt ou le stylet, déplace-le par son milieu, ou trace-en un autre. « + Morceau » ajoute la suite de l'énoncé, même sur une autre page. Blocus retient ton choix. Dans un doute (énoncé introuvable, solution mêlée au texte), il prend le texte de la fiche. Regarde quand même l'image avant de la copier : un corrigé mis en page autrement peut lui échapper.
+
+**Une série.** Dans Academy, sur la vue d'ensemble du cours, « Exercices au stylet » fait un seul PDF avec un énoncé par page et de la place pour écrire (quadrillé, ligné ou blanc) : les exercices du jour, un chapitre, ou ceux que tu coches. « Envoyer à mon app » l'ouvre par le menu de partage. Si ton app n'y est pas, « Enregistrer sur l'appareil » (Android), puis importe le fichier depuis ton app.
+
+**N'importe quelle page.** Dans un PDF ouvert, « Découper » fait la même chose sans fiche.
+
 ### IA sur un téléphone ou une tablette
 
 - **Sans rien configurer** : chaque bouton IA prépare la question, avec le texte de la fiche et les fichiers du cours concernés, et l'envoie à ton app Claude, ChatGPT ou autre par le menu de partage. Elle répond avec le compte que tu as déjà. La question est aussi copiée, au cas où l'app s'ouvrirait sans elle.
@@ -250,11 +265,12 @@ Aucun bundler ni framework : les fichiers sont ceux que l'app exécute.
 | `app/sites.mjs` | recherche des fichiers sur Moodle, un site de partage ou la page d'un prof (PC et téléphone) |
 | `app/course-text.mjs` | texte des cours donné à l'IA (PC et téléphone) |
 | `app/update.mjs` | signature des mises à jour |
-| `mobile/src/blocus.js` | les mêmes requêtes `/api/*`, sur le stockage du téléphone |
+| `mobile/src/blocus.js` | les mêmes requêtes `/api/*`, sur le stockage du téléphone, et l'éditeur de cadre |
+| `mobile/src/stylet.mjs` | énoncés pour le stylet : les trouver dans un PDF, les dessiner, en faire une série |
 | `scripts/`, `mobile/tests/` | tests des vraies apps, avec de faux sites et une fausse IA |
 
 Tout tient dans `blocus.json` : `settings` et `courses`. Dans un cours :
-- `academy` contient les fiches ;
+- `academy` contient les fiches ; dans un exercice, `cuts` garde les cadres choisis sur les PDF, en fractions de page (vide : le texte de la fiche ; absent : Blocus cherche) ;
 - `academyState` note, par fiche, le premier jour d'étude (`first`), les révisions (`reviews`) et la prochaine (`next`) ;
 - `planned` garde le nombre de fiches que le plan demandait chaque jour passé.
 
@@ -301,7 +317,8 @@ Blocus is an offline exam-season planner for students, built as a desktop app fo
 - an exam calendar and a daily study plan;
 - revision sheets with quizzes and spaced review;
 - course files from Moodle and past exams from the document-sharing site of your choice, with your own login;
-- optional AI help through your local Claude Code or Codex.
+- optional AI help through your local Claude Code or Codex;
+- on a tablet, exercise statements cut out of the course PDFs, without their solutions, to copy into a handwriting app, or a whole series as one PDF with room to write.
 
 The interface is in French. Download the Windows installer, the macOS disk image (Apple Silicon and Intel) or the Linux AppImage from [Releases](https://github.com/Kirato77/blocus/releases/latest). Your data stays in a folder on your computer.
 
