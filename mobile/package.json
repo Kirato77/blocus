@@ -13,18 +13,18 @@
     "sync": "node build.mjs && cap sync"
   },
   "dependencies": {
-    "@capacitor/android": "9.2.0",
+    "@capacitor/android": "9.2.1",
     "@capacitor/app": "9.0.3",
-    "@capacitor/core": "9.2.0",
+    "@capacitor/core": "9.2.1",
     "@capacitor/filesystem": "9.0.0",
-    "@capacitor/ios": "9.2.0",
+    "@capacitor/ios": "9.2.1",
     "@capacitor/share": "9.0.3",
     "@fontsource/noto-serif": "5.3.1",
     "@fontsource/stix-two-math": "5.3.1",
     "pdfjs-dist": "6.5.438"
   },
   "devDependencies": {
-    "@capacitor/cli": "9.2.0"
+    "@capacitor/cli": "9.2.1"
   },
   "overrides": {
     "plist": "5.0.1"
