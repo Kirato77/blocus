@@ -44,10 +44,19 @@ const pdf = join(modules, 'pdfjs-dist')
 await cp(join(pdf, 'legacy', 'build', 'pdf.min.mjs'), join(www, 'pdfjs', 'pdf.js'))
 await cp(join(pdf, 'legacy', 'build', 'pdf.worker.min.mjs'), join(www, 'pdfjs', 'pdf.worker.js'))
 for (const folder of ['wasm', 'standard_fonts']) await cp(join(pdf, folder), join(www, 'pdfjs', folder), { recursive: true })
+// Android's serif font lacks half of the mathematical signs (₁, ⟨, ⊆…) and shows empty boxes. The first holds the signs,
+// the two others the letters written small, above or below the line.
+const fonts = join(modules, '@fontsource')
+await mkdir(join(www, 'polices'))
+for (const [name, file] of [['stix-two-math', 'latin'], ['noto-serif', 'latin-ext'], ['noto-serif', 'math']]) {
+  await cp(join(fonts, name, 'files', `${name}-${file}-400-normal.woff2`), join(www, 'polices', `${name}-${file}.woff2`))
+}
 // Licences travel with what they cover.
 await writeFile(join(www, 'LICENCES.txt'), (await Promise.all([
   ['Blocus', join(here, '..', 'LICENSE')],
   ['Capacitor', join(modules, '@capacitor', 'core', 'LICENSE')],
   ['Capacitor plugins', join(modules, '@capacitor', 'filesystem', 'LICENSE')],
   ['PDF.js', join(pdf, 'LICENSE')],
+  ['STIX Two Math', join(fonts, 'stix-two-math', 'LICENSE')],
+  ['Noto Serif', join(fonts, 'noto-serif', 'LICENSE')],
 ].map(async ([name, path]) => `${name}\n\n${await readFile(path, 'utf8')}`))).join('\n\n----------\n\n'))

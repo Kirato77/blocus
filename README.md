@@ -270,7 +270,7 @@ L'app livre aussi des composants tiers, chacun sous sa propre licence, avec leur
 - [Electron](https://www.electronjs.org) (MIT, `LICENSE.electron.txt`) ;
 - Chromium (licences BSD et autres, `LICENSES.chromium.html`) ;
 - [electron-updater](https://github.com/electron-userland/electron-builder) et ses dépendances (MIT, ISC et BSD, dans l'archive de l'app) ;
-- sur téléphone, [Capacitor](https://capacitorjs.com) (MIT) et [PDF.js](https://mozilla.github.io/pdf.js/) (Apache 2.0).
+- sur téléphone, [Capacitor](https://capacitorjs.com) (MIT), [PDF.js](https://mozilla.github.io/pdf.js/) (Apache 2.0), et les polices [STIX Two Math](https://www.stixfonts.org) et [Noto Serif](https://fonts.google.com/noto) (SIL OFL 1.1).
 
 ## English
 

@@ -19,6 +19,8 @@
     "@capacitor/filesystem": "9.0.0",
     "@capacitor/ios": "9.2.0",
     "@capacitor/share": "9.0.3",
+    "@fontsource/noto-serif": "5.3.1",
+    "@fontsource/stix-two-math": "5.3.1",
     "pdfjs-dist": "6.5.438"
   },
   "devDependencies": {

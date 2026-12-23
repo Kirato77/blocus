@@ -66,3 +66,9 @@ input[type="checkbox"] { width: 22px; height: 22px; }
 /* The last pages too can come to the top, where the counter looks and where a cited page opens. */
 .viewer .page:last-child { margin-bottom: max(8px, var(--room) - var(--wide) / var(--ratio, 1)); }
 .viewer canvas { display: block; width: 100%; height: 100%; }
+
+/* The same signs on every device: see build.mjs. */
+@font-face { font-family: "STIX Two Math"; src: url(polices/stix-two-math-latin.woff2); }
+@font-face { font-family: "Blocus petites lettres"; src: url(polices/noto-serif-latin-ext.woff2); }
+@font-face { font-family: "Blocus indices"; src: url(polices/noto-serif-math.woff2); }
+code.math { font-family: "STIX Two Math", "Blocus petites lettres", "Blocus indices", serif; }

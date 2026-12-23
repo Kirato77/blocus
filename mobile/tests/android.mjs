@@ -185,6 +185,8 @@ try {
   await goTo('#/academy/ESSAI1/notion/arbre', 'Un arbre à cinq sommets')
   await until(() => page.evaluate('document.querySelector("figure img")?.naturalWidth > 0'), 'the imported picture is not shown')
   await sees('Compris')
+  // The font of the formulas comes with the app: Android's own shows empty boxes for ₁ or ⟨.
+  assert.ok(await page.evaluate(`Promise.all(['STIX Two Math', 'Blocus petites lettres', 'Blocus indices'].map(name => document.fonts.load('16px "' + name + '"'))).then(all => all.every(([face]) => face?.status === 'loaded'))`), 'a font of the formulas is missing')
   await shot('07-import')
   assert.match(files(), /\.blocus-sauvegardes\/blocus-/)
 

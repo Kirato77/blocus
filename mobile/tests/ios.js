@@ -104,6 +104,8 @@
       await shot('04-aujourdhui')
       await goTo('#/academy/ESSAI1/notion/arbre', 'Un arbre à cinq sommets')
       await until(() => document.querySelector('figure img')?.naturalWidth > 0, 'the imported picture is not shown')
+      const fonts = await Promise.all(['STIX Two Math', 'Blocus petites lettres', 'Blocus indices'].map(name => document.fonts.load(`16px "${name}"`)))
+      if (!fonts.every(([face]) => face?.status === 'loaded')) throw new Error('a font of the formulas is missing')
       await shot('05-import')
       for (const [hash, wanted] of [['#/calendrier', 'Lun.'], ['#/cours/ESSAI1', 'Tout télécharger'], ['#/reglages', 'Général']]) {
         await goTo(hash, wanted)
