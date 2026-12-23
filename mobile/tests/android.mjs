@@ -28,6 +28,20 @@ async function until(check, message, seconds = 20) {
 const adb = (...args) => execFileSync('adb', args, { encoding: 'utf8', maxBuffer: 64 << 20 })
 const shell = (...args) => adb('shell', ...args)
 const back = () => shell('input', 'keyevent', 'KEYCODE_BACK')
+// Where a button outside the page is. Only good for a moment: a keyboard or an animation moves it.
+const boxOf = label => shell('rm -f /sdcard/ecran.xml; uiautomator dump /sdcard/ecran.xml > /dev/null 2>&1; cat /sdcard/ecran.xml 2> /dev/null || true')
+  .match(new RegExp(`text="${label}"[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"`, 'i'))?.slice(1).map(Number)
+// Taps it until its window has gone.
+const tap = (label, open) => {
+  let tapped = false
+  return until(() => {
+    if (tapped && !open()) return true
+    const box = open() && boxOf(label)
+    if (!box) return false
+    shell('input', 'tap', String((box[0] + box[2]) / 2), String((box[1] + box[3]) / 2))
+    tapped = true
+  }, `« ${label} » did nothing`, 60)
+}
 const shot = async name => { await wait(700); writeFileSync(join(screens, `android-${name}.png`), execFileSync('adb', ['exec-out', 'screencap', '-p'], { maxBuffer: 64 << 20 })) }
 const onTop = () => shell('dumpsys', 'activity', 'activities').match(/(?:topResumedActivity|mResumedActivity|ResumedActivity)[^\n]*/)?.[0] ?? ''
 
@@ -251,8 +265,7 @@ try {
     document.querySelector('dialog').append(field)
     field.addEventListener('paste', event => { window.pasted = [...event.clipboardData.items].map(item => item.type).join() })
     field.focus() })()`)
-  shell('input', 'keyevent', 'KEYCODE_PASTE')
-  assert.equal(await until(() => page.evaluate('window.pasted'), 'nothing was pasted'), 'image/png')
+  assert.equal(await until(() => { shell('input', 'keyevent', 'KEYCODE_PASTE'); return page.evaluate('window.pasted') }, 'nothing was pasted'), 'image/png')
   await page.evaluate('document.querySelector("dialog").close(); true')
 
   step('a series of exercises in one PDF')
@@ -263,11 +276,7 @@ try {
   await sees('PDF prêt : 2 énoncés, 2 pages. 1 avec le texte de la fiche.')
   await shot('09-stylet-serie')
   await click('Enregistrer sur l’appareil')
-  await until(() => /documentsui/i.test(onTop()), 'the window to save a file did not open')
-  const button = () => shell('rm -f /sdcard/ecran.xml; uiautomator dump /sdcard/ecran.xml > /dev/null 2>&1; cat /sdcard/ecran.xml 2> /dev/null || true')
-    .match(/text="SAVE"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/i)?.slice(1).map(Number)
-  const [left1, top1, right1, bottom1] = await until(button, 'no button to save the file')
-  shell('input', 'tap', String((left1 + right1) / 2), String((top1 + bottom1) / 2))
+  await tap('SAVE', () => /documentsui/i.test(onTop()))
   await sees('PDF enregistré.')
   assert.match(shell('cat /sdcard/Download/ESSAI1*.pdf /sdcard/Documents/ESSAI1*.pdf 2> /dev/null | head -c 8 || true'), /^%PDF-1/, 'the saved file is no PDF')
   await page.evaluate('document.querySelector("dialog").close(); true')
@@ -348,21 +357,16 @@ try {
   await click('Tout télécharger')
   // The native bar over the site: its button is not in the page.
   // uiautomator lists the bar even while the page covers it: the order of the views tells which one is in front.
-  const bar = () => {
-    const views = shell('dumpsys', 'activity', id)
-    if (views.indexOf('SitePanel{') < views.indexOf('CapacitorWebView{')) return null
-    return shell('rm -f /sdcard/ecran.xml; uiautomator dump /sdcard/ecran.xml > /dev/null 2>&1; cat /sdcard/ecran.xml 2> /dev/null || true')
-      .match(/text="Terminé"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/i)?.slice(1).map(Number)
-  }
-  await until(bar, 'the login page did not come up')
+  const siteInFront = () => { const views = shell('dumpsys', 'activity', id); return views.indexOf('SitePanel{') > views.indexOf('CapacitorWebView{') }
+  await until(() => siteInFront() && boxOf('Terminé'), 'the login page did not come up')
   assert.equal(await page.evaluate(`window.capacitorExports.registerPlugin('Natif').evaluate({ script: 'location.pathname' }).then(answer => answer.value)`), '/login/ecole', 'the page shown is not the one to log in on')
   await shot('16-connexion')
   back()
   await sees('Connecte-toi sur partage.example')
   await click('Tout télécharger')
-  const [x1, y1, x2, y2] = await until(bar, 'the login page did not come up again')
+  await until(siteInFront, 'the login page did not come up again')
   sites.login()
-  shell('input', 'tap', String((x1 + x2) / 2), String((y1 + y2) / 2))
+  await tap('Terminé', siteInFront)
   await sees('1 nouveau fichier trouvé en ligne')
   await sees('Examens plus anciens ou sans année dans le titre · 2')
   await shot('17-examens')
@@ -416,7 +420,7 @@ try {
   await wait(1500)
   await shot('21-paysage')
   shell('settings', 'put', 'system', 'user_rotation', '0')
-  assert.ok(await page.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'the page is wider than the screen')
+  await until(() => page.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'the page is wider than the screen')
   shell('cmd', 'uimode', 'night', 'no')
 
   // The screen of an 11-inch tablet: upright, on its side, then two halves of it. The app stays open all along.
@@ -428,9 +432,9 @@ try {
     await until(() => page.evaluate(`Math.abs(innerWidth - ${width}) < 4`), 'the page did not take the new size')
     for (const [hash, wanted] of [['#/aujourdhui', 'Prochain examen'], ['#/calendrier', 'Lun.'], ['#/cours/ESSAI1', 'Tout télécharger'], ['#/reglages', 'Général'], ['#/academy/ESSAI1/notion/arbre', 'Un arbre à cinq sommets']]) {
       await goTo(hash, wanted)
-      assert.ok(await page.evaluate('document.documentElement.scrollWidth <= innerWidth'), `${hash} is wider than the screen`)
+      await until(() => page.evaluate('document.documentElement.scrollWidth <= innerWidth'), `${hash} is wider than the screen`)
       // Half the height of a tablet is not a keyboard: the menu stays.
-      assert.ok(await page.evaluate('document.querySelector("#views").checkVisibility()'), `no menu on ${hash}`)
+      await until(() => page.evaluate('document.querySelector("#views").checkVisibility()'), `no menu on ${hash}`)
       if (hash.startsWith('#/cours')) await shot(`22-tablette-${name}-cours`)
     }
     assert.equal(await page.evaluate('document.querySelector(".nav-toggle") ? 1 : 2'), columns, 'the list of sheets did not follow the size')
@@ -438,7 +442,7 @@ try {
     await shot(`22-tablette-${name}-fiche`)
     await page.evaluate('document.querySelector(".sources a").click(); true')
     await until(() => page.evaluate('Boolean(document.querySelector(\'.viewer .page[data-page="2"][data-drawn]\'))'), 'page 2 is not drawn')
-    assert.ok(await page.evaluate('document.querySelector(\'.viewer .page[data-page="2"]\').offsetHeight <= innerHeight'), 'a slide is taller than the screen')
+    await until(() => page.evaluate('document.querySelector(\'.viewer .page[data-page="2"]\').offsetHeight <= innerHeight'), 'a slide is taller than the screen')
     await shot(`22-tablette-${name}-pdf`)
     await click('Fermer')
   }
