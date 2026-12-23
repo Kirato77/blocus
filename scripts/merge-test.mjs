@@ -1,19 +1,9 @@
 // Two copies of a planner made one (« Two copies of the planner » in app/index.html): whatever happened on each device, both
 // end up the same and nothing is lost. Run by npm test.
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import vm from 'node:vm'
+import { loadPage, plain } from './page.mjs'
 
-// The page's own code, without a page.
-const nothing = () => new Proxy(function () {}, { get: (_, name) => name === Symbol.toPrimitive ? () => '' : name === Symbol.iterator ? [][Symbol.iterator].bind([]) : name === 'then' ? undefined : nothing(), apply: () => nothing(), construct: () => nothing(), set: () => true })
-const html = readFileSync(join(import.meta.dirname, '..', 'app', 'index.html'), 'utf8')
-const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([, code]) => code).sort((a, b) => b.length - a.length)[0]
-const page = vm.runInNewContext(`${script}\n;({ normalize, mergePlanners, stampChanges, textsOf, describeChanges, isProgram, splitFiles })`, {
-  window: { addEventListener() {} }, document: nothing(), localStorage: { getItem: () => null, setItem() {} }, sessionStorage: { getItem: () => null }, location: { hash: '' }, history: nothing(),
-  navigator: { userAgent: '' }, CSS: { supports: () => false }, NodeFilter: {}, structuredClone, setTimeout() {}, setInterval() {}, clearTimeout() {}, console, URL, TextEncoder, matchMedia: nothing() })
-const { normalize, mergePlanners, stampChanges, textsOf, describeChanges, isProgram, splitFiles } = page
-const plain = value => JSON.parse(JSON.stringify(value))
+const { normalize, mergePlanners, stampChanges, textsOf, describeChanges, isProgram, splitFiles } = loadPage('{ normalize, mergePlanners, stampChanges, textsOf, describeChanges, isProgram, splitFiles }')
 
 const sheet = (id, more) => ({ id, chapter: 'A', title: `Fiche ${id}`, summary: 'Texte.', ...more })
 const start = () => normalize({ settings: { title: 'Blocus', sites: ['https://a.example'] }, courses: [

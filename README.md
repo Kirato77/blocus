@@ -133,7 +133,24 @@ Apple n'autorise pas l'installation directe. `blocus-ios.ipa` n'est pas signé :
 - Avec un identifiant gratuit, trois apps installées de cette façon au plus.
 - L'app peut aussi se lancer dans LiveContainer. La clé API peut alors être refusée par le trousseau : Blocus te le dit, et tout le reste fonctionne.
 
-### D'un appareil à l'autre, et retour
+### Le même planning sur l'ordinateur et la tablette
+
+Une fois les deux appareils associés, ce que tu fais sur l'un arrive sur l'autre tout seul : fiches, progression, tâches, notes, corrections et images.
+
+1. Mets les deux sur le même Wi-Fi et ouvre Blocus sur les deux.
+2. Sur la tablette ou le téléphone : Réglages → Sur cet appareil → « Associer à mon ordinateur ». Un code s'affiche.
+3. Sur l'ordinateur : Réglages → Tablette et téléphone. Tape le code, puis « Associer ».
+
+Ensuite :
+- L'échange se fait tant que Blocus est ouvert sur les deux, sur le même Wi-Fi, en une dizaine de secondes. En haut, « Enregistré » devient « Synchronisé » quand l'autre appareil a tout : tu peux alors changer d'appareil.
+- Sans réseau commun, chacun continue de son côté. Tout est réuni à la prochaine rencontre, selon les règles ci-dessous.
+- Rien ne bouge pendant que tu écris, qu'une fenêtre ou un PDF est ouvert, ou que l'IA répond : l'échange attend.
+- « Copier les fichiers des cours », sur l'ordinateur, envoie les PDF qui manquent de chaque côté. Blocus montre d'abord leur nombre et leur taille, et n'en remplace aucun.
+- Un ordinateur s'associe à un seul appareil à la fois.
+
+Si la tablette n'est pas trouvée, ouvre « La tablette n'est pas trouvée ? » et tape l'adresse affichée sous le code. Certains Wi-Fi (campus, résidence) empêchent les appareils de se voir : utilise le partage de connexion de ton téléphone, ou un fichier. Android 17 et iOS demandent l'autorisation d'utiliser le réseau local : accepte-la.
+
+### D'un appareil à l'autre par un fichier
 
 1. Sur le premier, Réglages → Exporter.
 2. Envoie-toi le fichier (Drive, e-mail, câble, Quick Share…).
@@ -232,6 +249,7 @@ Une IA peut se tromper : vérifie ses réponses dans tes cours.
 - **Connexions sortantes**, et rien d'autre :
   - les plateformes et les sites de cours que tu ajoutes, quand tu cherches ou télécharges des fichiers ;
   - l'IA, quand tu cliques sur un bouton IA (sur un téléphone avec ta clé API : `api.anthropic.com`, et rien d'autre) ;
+  - ta tablette ou ton téléphone, sur ton propre réseau, si tu les as associés (voir [Sécurité](#sécurité)) ;
   - GitHub, pour les mises à jour. Blocus n'y envoie rien qui t'identifie, pas même un identifiant d'installation. GitHub voit seulement ton adresse IP, comme pour n'importe quel téléchargement.
 - **Tes connexions** à Moodle et aux sites de partage restent dans une fenêtre à part (sur un ordinateur) ou dans l'app (sur un téléphone). Blocus ne voit jamais ton mot de passe.
 - **Sur un téléphone**, tout est dans l'espace privé de l'app. L'app ne demande aucune autorisation d'accès à tes photos ni à tes fichiers : tu choisis chaque image toi-même. Sur iPhone, elle demande l'appareil photo la première fois que tu prends une photo.
@@ -239,6 +257,7 @@ Une IA peut se tromper : vérifie ses réponses dans tes cours.
 
 ## Sécurité
 
+- **Tablette et ordinateur** : une fois associée, l'app de la tablette écoute sur ton réseau local (port 47636), et l'ordinateur l'appelle. Rien ne passe par internet. Chaque message est chiffré et signé (AES-256-GCM) avec une clé tirée du code de 12 caractères : sans lui, personne sur le même Wi-Fi ne peut lire tes données ni en envoyer, et un ancien message renvoyé est refusé. La clé reste dans les deux appareils, hors des exports. « Dissocier » l'efface.
 - **Serveur local** : Blocus n'écoute que sur ton propre PC (127.0.0.1). Chaque lancement crée une clé de session, que le serveur ne donne qu'à la fenêtre de Blocus. Les liens vers internet s'ouvrent dans ton navigateur, jamais dans Blocus.
 - **Mises à jour signées** : chaque release signe, avec une clé ed25519, la liste de ses fichiers et leur empreinte SHA-512.
   - La clé privée n'existe que dans les secrets de ce dépôt ; la clé publique est intégrée à l'app.
@@ -251,7 +270,7 @@ Une IA peut se tromper : vérifie ses réponses dans tes cours.
 ## Dépannage
 
 - **L'AppImage ne démarre pas** (« Cannot mount AppImage », « fuse ») : installe FUSE 3 (voir [Linux](#linux)).
-- **« Le port 47635 est pris »** : un autre programme l'utilise. Ferme-le, ou lance Blocus avec `BLOCUS_PORT=47636` (par exemple).
+- **« Le port 47635 est pris »** : un autre programme l'utilise. Ferme-le, ou lance Blocus avec `BLOCUS_PORT=47640` (par exemple).
 - **Moodle ou un site de partage demande de se connecter** : connecte-toi dans la fenêtre ouverte par Blocus, puis réessaie. Si ton école passe par un compte Google, il faut Chrome, Chromium, Edge ou Brave : Google refuse les fenêtres intégrées aux apps.
 - **Les boutons IA ouvrent le navigateur au lieu de répondre dans Blocus** : `claude` ou `codex` n'est pas trouvé, ou pas connecté. Lance-le une fois dans un terminal, puis relance Blocus.
 - **macOS ne propose pas « Ouvrir quand même »** : essaie d'abord d'ouvrir Blocus depuis Applications, puis retourne tout de suite dans Confidentialité et sécurité.
@@ -341,7 +360,7 @@ The interface is in French. Download the Windows installer, the macOS disk image
 
 The macOS app is not notarized by Apple: open it once, then allow it with "Open Anyway" in System Settings → Privacy & Security. On macOS, Blocus tells you when a new version is out, and you install it yourself.
 
-On a phone, install `blocus-android.apk` (allow your browser to install unknown apps) or sideload the unsigned `blocus-ios.ipa` with your own Apple ID (SideStore, AltStore; a free Apple ID must renew it every 7 days). The phone and the computer do not sync: move your planner with an export and an import, pictures included. AI questions go to the Claude or ChatGPT app you already have, or are answered in the app with your own Claude API key, billed separately from any subscription.
+On a phone, install `blocus-android.apk` (allow your browser to install unknown apps) or sideload the unsigned `blocus-ios.ipa` with your own Apple ID (SideStore, AltStore; a free Apple ID must renew it every 7 days). Pair the phone or tablet with the computer once, with a code, and both keep the same planner over your own Wi-Fi, end-to-end encrypted; without a common network, export on one and merge on the other. AI questions go to the Claude or ChatGPT app you already have, or are answered in the app with your own Claude API key, billed separately from any subscription.
 
 On Windows and Linux, installed copies (0.3.0 and later) update themselves from this repository's releases. Every update list is signed with an ed25519 key, and the app checks the signature, then the SHA-512 of the file before installing. Report vulnerabilities privately through GitHub Security Advisories.
 

@@ -26,6 +26,8 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Blocus garde le même planning sur cet appareil et sur ton ordinateur, par ton Wi-Fi.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Pour photographier un schéma ou une page de notes et l’ajouter à une fiche. La photo reste sur ton appareil.</string>
 	<key>UIApplicationSceneManifest</key>

@@ -77,4 +77,6 @@
     </queries>
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Since Android 17, for the student's computer to reach this device on the same Wi-Fi. Asked for when they pair the two. -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 </manifest>

@@ -194,6 +194,7 @@
     .check-list { display: grid; gap: 4px; max-height: 340px; overflow: auto; padding: 4px 0; }
     .check-list label { display: flex; gap: 8px; align-items: baseline; font-size: .9rem; overflow-wrap: anywhere; }
     .check-list small { color: var(--muted); }
+    .pair-code { font: 600 1.7rem/1.3 ui-monospace, "JetBrains Mono", monospace; letter-spacing: .06em; text-align: center; user-select: all; }
     .danger { color: var(--danger); }
     .btn.danger { border-color: color-mix(in srgb, var(--danger) 40%, var(--line)); }
     .add-course { width: 100%; margin-top: 6px; border-style: dashed; }
@@ -781,11 +782,11 @@
         const [was, is] = [before.get(scope) ?? new Map(), after.get(scope) ?? new Map()]
         for (const key of new Set([...was.keys(), ...is.keys()])) {
           const kind = key.slice(0, key.indexOf('/'))
-          if (was.get(key) !== is.get(key)) count[{ exercice: 'notion', reglage: 'champ', jour: 'etat' }[kind] ?? kind]++
+          if (was.get(key) !== is.get(key)) count[{ exercice: 'notion', reglage: 'champ', jour: 'champ' }[kind] ?? kind]++
         }
       }
       const lines = [count.cours && plural(count.cours, 'cours', 'cours'), count.notion && plural(count.notion, 'fiche'), count.etat && plural(count.etat, 'progression'),
-        count.tache && plural(count.tache, 'tâche'), count.fichier && plural(count.fichier, 'fichier de cours', 'fichiers de cours'), count.erreur && plural(count.erreur, 'correction'), count.champ && plural(count.champ, 'réglage')]
+        count.tache && plural(count.tache, 'tâche'), count.fichier && plural(count.fichier, 'fichier de cours', 'fichiers de cours'), count.erreur && plural(count.erreur, 'correction'), count.champ && 'quelques réglages']
       return lines.filter(Boolean).join(', ')
     }
 
@@ -838,6 +839,7 @@
           lastSaved = snapshot
           showSaveState('Enregistré')
           statusLine.replaceChildren()
+          syncSoon()
         },
         async error => {
           showSaveState('Non enregistré', true)
@@ -863,6 +865,392 @@
         return true
       } catch { return false }
     }
+    // ---------- The student's computer and tablet (or phone), kept the same ----------
+
+    // On the same Wi-Fi, the computer calls and the tablet answers, while Blocus is open on both. A code shown by the tablet and
+    // typed once on the computer gives the key that seals every message: nobody else on the network can read or write one.
+    // The key stays in this device's browser storage, out of the planner and of its exports.
+    const linkKey = 'blocus-appareil'
+    let link = null
+    try { link = JSON.parse(localStorage.getItem(linkKey)) } catch {}
+    const setLink = value => { link = value; value ? localStorage.setItem(linkKey, JSON.stringify(value)) : localStorage.removeItem(linkKey) }
+    // Without the letters and digits that look alike (I, O, 0, 1): 32 of them, 12 in a code.
+    const codeLetters = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+    const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), byte => codeLetters[byte % 32]).join('')
+    const hex = bytes => Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('')
+    const utf8 = new TextEncoder()
+    async function keyOfCode(code) {
+      const secret = await crypto.subtle.importKey('raw', utf8.encode(code), 'PBKDF2', false, ['deriveBits'])
+      return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: utf8.encode('blocus-appareil'), iterations: 600_000 }, secret, 256))
+    }
+    const cipherOf = key => crypto.subtle.importKey('raw', Uint8Array.from(key.match(/../g), pair => parseInt(pair, 16)), 'AES-GCM', false, ['encrypt', 'decrypt'])
+    // A message: 12 random bytes, then the sealed rest: the length of its JSON part on 4 bytes, that part, and the bytes of a
+    // file if any. `about` says what it is, so that a question cannot pass for an answer, nor an old answer for a new one.
+    async function seal(key, about, head, body = new Uint8Array()) {
+      const text = utf8.encode(JSON.stringify(head))
+      const plain = new Uint8Array(4 + text.length + body.length)
+      new DataView(plain.buffer).setUint32(0, text.length)
+      plain.set(text, 4)
+      plain.set(body, 4 + text.length)
+      const iv = crypto.getRandomValues(new Uint8Array(12))
+      const sealed = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: utf8.encode(about) }, await cipherOf(key), plain)
+      const message = new Uint8Array(12 + sealed.byteLength)
+      message.set(iv)
+      message.set(new Uint8Array(sealed), 12)
+      return message
+    }
+    async function unseal(key, about, message) {
+      const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: message.subarray(0, 12), additionalData: utf8.encode(about) }, await cipherOf(key), message.subarray(12))
+      const size = new DataView(plain).getUint32(0)
+      return { head: JSON.parse(new TextDecoder().decode(new Uint8Array(plain, 4, size))), body: new Uint8Array(plain, 4 + size) }
+    }
+
+    // What a planner holds, whatever its order: the same on both devices once they agree.
+    let printed = {}
+    async function planPrint() {
+      if (printed.data === data && printed.edits === edits) return printed.print
+      const at = { data, edits }
+      const sorted = texts => [...texts].sort(([a], [b]) => a < b ? -1 : 1)
+      const print = hex(await crypto.subtle.digest('SHA-256', utf8.encode(JSON.stringify(sorted(textsOf(data)).map(([scope, texts]) => [scope, sorted(texts)])))))
+      printed = { ...at, print }
+      return print
+    }
+    // Something that a change of the whole planner would disturb: it waits for the next time.
+    let typedAt = 0
+    document.addEventListener('input', () => { typedAt = Date.now() }, true)
+    const occupied = () => Boolean(conflict || document.querySelector('dialog[open], .toast button') || Date.now() - typedAt < 4000 ||
+      ui.generate?.reading || [...aiSessions.values()].some(session => session.controller) || Object.values(downloads).some(download => download.running))
+    // The other device's planner and this one's, made one.
+    let receivedAt = 0
+    function takePlanner(planner) {
+      known = stampChanges(data, known)
+      const before = known
+      const merged = mergePlanners(data, normalize(planner))
+      const changes = describeChanges(before, textsOf(merged))
+      if (changes) {
+        adopt(merged)
+        for (const code of Object.keys(localFiles)) delete localFiles[code]
+      } else {
+        // What is on the screen keeps working on the same objects: only the times are taken.
+        Object.assign(data.settings, { merged: merged.settings.merged, stamps: merged.settings.stamps })
+        for (const course of merged.courses) findCourse(course.code).stamps = course.stamps
+      }
+      save()
+      if (!changes) return
+      render()
+      // Not at every small change while the student works on the other one.
+      if (Date.now() - receivedAt > 300_000) toast(`Reçu de ${link.name} : ${changes}.`)
+      receivedAt = Date.now()
+    }
+    const showSynced = () => { if (!dirty() && !inFlight) showSaveState('Synchronisé') }
+
+    // The files of the courses, on this device.
+    const localPresent = async wanted => Object.fromEntries(await Promise.all(Object.entries(wanted).map(async ([code, paths]) => [code, (await api('POST', '/api/presents', { code, paths })).paths])))
+    async function localRead(code, path) {
+      const response = await fetch(fileHref({ code }, path))
+      if (!response.ok) throw new Error(`${path} : illisible`)
+      return response.blob()
+    }
+    async function localWrite(code, path, content) {
+      const response = await fetch(`/api/ranger?${new URLSearchParams({ code, path })}`, { method: 'POST', headers: { 'x-blocus': token }, body: content })
+      if (!response.ok) throw new Error(await response.text())
+    }
+    const localList = async () => Object.fromEntries(await Promise.all(data.courses.map(async course => [course.code, await api('GET', `/api/fichiers?code=${encodeURIComponent(course.code)}`)])))
+
+    // ---- On the tablet: the answers
+
+    // Shown while a code is on the screen: { key, name, done }.
+    let pairing = null
+    // Each question counts one more than the last: one that is sent again by somebody else is not obeyed.
+    const session = token && mobile ? hex(crypto.getRandomValues(new Uint8Array(8))) : ''
+    let lastQuestion = 0
+    let reading = {}
+    let writing = {}
+    const answers = {
+      async bonjour({ print }) {
+        const mine = await planPrint()
+        if (print === mine) {
+          if (dirty()) await flush()
+          showSynced()
+        }
+        return { name: link.mine, print: mine, busy: occupied() }
+      },
+      async planning({ planner }) {
+        if (occupied()) return { busy: true }
+        takePlanner(planner)
+        return { planner: data }
+      },
+      presents: async ({ wanted }) => ({ there: await localPresent(wanted) }),
+      fichiers: async () => ({ files: await localList() }),
+      async lire({ code, path, start, size }) {
+        if (reading.code !== code || reading.path !== path) reading = { code, path, content: await localRead(code, path) }
+        const { content } = reading
+        const piece = new Uint8Array(await content.slice(start, start + size).arrayBuffer())
+        if (start + size >= content.size) reading = {}
+        return [{ size: content.size }, piece]
+      },
+      async ecrire({ code, path, start, last }, body) {
+        if (!start) writing = { code, path, size: 0, parts: [] }
+        if (writing.code !== code || writing.path !== path || writing.size !== start) throw new Error('Morceau perdu')
+        writing.parts.push(body.slice())
+        writing.size += body.length
+        if (last) {
+          const { parts } = writing
+          writing = {}
+          await localWrite(code, path, new Blob(parts))
+          delete localFiles[code]
+        }
+        return {}
+      },
+    }
+    // Called by the phone adapter with the bytes of a question. Null: not for this device, nothing is answered.
+    window.blocusCall = async message => {
+      for (const { key } of [pairing, link].filter(Boolean)) {
+        const question = await unseal(key, 'question', message).catch(() => null)
+        if (!question) continue
+        const about = `réponse ${hex(message.subarray(0, 12))}`
+        const { what, session: theirs, count } = question.head
+        if (theirs !== session || !(count > lastQuestion)) return seal(key, about, { session, count: lastQuestion })
+        lastQuestion = count
+        if (pairing?.key === key) {
+          setLink({ key, name: 'ton ordinateur', mine: pairing.name })
+          pairing.done()
+          pairing = null
+        }
+        try {
+          // Before the first planner: an empty one, for the computer to fill.
+          if (!data) { adopt(normalize({})); render() }
+          const [head, body] = [await answers[what](question.head, question.body)].flat()
+          return seal(key, about, head, body)
+        } catch (error) { return seal(key, about, { error: error.message }) }
+      }
+      return null
+    }
+    async function showCode() {
+      try {
+        const { name, addresses } = await mobile.listen(true)
+        const code = newCode()
+        const key = await keyOfCode(code)
+        let paired = false
+        const shown = modal([h('h2', {}, 'Associer à mon ordinateur'),
+          h('p', {}, 'Sur l’ordinateur, dans Blocus : Réglages → Tablette et téléphone. Tape ce code :'),
+          h('p', { class: 'pair-code' }, code.match(/..../g).join(' ')),
+          h('p', { class: 'muted small' }, 'Les deux appareils doivent être sur le même Wi-Fi. Garde cette fenêtre ouverte.' + (addresses.length ? ` Adresse de cet appareil : ${addresses.join(' ou ')}.` : ' Cet appareil n’est connecté à aucun Wi-Fi.')),
+          h('div', { class: 'actions', style: 'margin-top: 0; justify-content: flex-end' }, h('button', { type: 'button', class: 'btn', onclick: event => event.target.closest('dialog').close('') }, 'Annuler'))])
+        pairing = { key, name, done: () => { paired = true; document.querySelector('.pair-code')?.closest('dialog').close() } }
+        await shown
+        pairing = null
+        if (!paired) return link ? null : mobile.silent()
+        render()
+        toast('Associé à ton ordinateur.')
+      } catch (error) { inform('Association impossible', error.message) }
+    }
+
+    // ---- On the computer: the questions
+
+    let [device, syncState] = [{ session: '', count: 0 }, 'en attente']
+    async function askDevice(what, head, body, { key, address } = link) {
+      for (let tries = 0; tries < 2; tries++) {
+        const question = await seal(key, 'question', { ...head, what, session: device.session, count: ++device.count }, body)
+        const response = await fetch(`/api/appareil?adresse=${encodeURIComponent(address)}`, { method: 'POST', headers: { 'x-blocus': token }, body: question })
+        if (!response.ok) throw Object.assign(new Error(await response.text()), { status: response.status })
+        const answer = await unseal(key, `réponse ${hex(question.subarray(0, 12))}`, new Uint8Array(await response.arrayBuffer()))
+        if (answer.head.error) throw new Error(answer.head.error)
+        // Blocus has been started again there: the same question, counted its way.
+        if (!answer.head.session) return answer
+        device = { session: answer.head.session, count: answer.head.count }
+      }
+      throw new Error('L’autre appareil a refusé.')
+    }
+    // One exchange at a time.
+    let line = Promise.resolve()
+    const inLine = work => (line = line.catch(() => {}).then(work))
+    const picturesOf = () => Object.fromEntries(data.courses.map(course => {
+      const paths = new Set()
+      mapPictures(course.academy, path => { paths.add(path); return path })
+      return [course.code, [...paths]]
+    }))
+    const pieceSize = 1.5 * 1048576
+    async function copyFile(code, path, toDevice) {
+      if (toDevice) {
+        const content = await localRead(code, path)
+        let start = 0
+        do {
+          const piece = new Uint8Array(await content.slice(start, start + pieceSize).arrayBuffer())
+          await askDevice('ecrire', { code, path, start, last: start + piece.length >= content.size }, piece)
+          start += pieceSize
+        } while (start < content.size)
+      } else {
+        const parts = []
+        for (let start = 0, size = 1; start < size; start += pieceSize) {
+          const { head, body } = await askDevice('lire', { code, path, start, size: pieceSize })
+          size = head.size
+          parts.push(body.slice())
+        }
+        await localWrite(code, path, new Blob(parts))
+        delete localFiles[code]
+      }
+    }
+    // The pictures of the sheets follow by themselves: a sheet without its picture is not the same sheet.
+    let [settled, withPictures] = ['', '']
+    async function copyPictures(print) {
+      if (withPictures === print) return
+      const wanted = picturesOf()
+      const [here, there] = [await localPresent(wanted), (await askDevice('presents', { wanted })).head.there]
+      let copied = 0
+      for (const [code, paths] of Object.entries(wanted)) {
+        for (const path of paths) {
+          const [mine, theirs] = [here[code].includes(path), there[code]?.includes(path)]
+          if (mine === Boolean(theirs)) continue
+          await copyFile(code, path, mine).then(() => { copied++ }, error => { if (error.status === 504) throw error })
+        }
+      }
+      withPictures = print
+      if (copied) render()
+    }
+    const setSync = text => {
+      const place = document.querySelector('#sync-state')
+      syncState = text
+      if (place) place.textContent = text
+    }
+    // True: both have it all. False: one of the two is being used, to be tried again soon.
+    async function syncOnce() {
+      if (!link || !data || occupied()) return false
+      if (dirty()) await flush()
+      let mine = await planPrint()
+      let { head } = await askDevice('bonjour', { print: mine })
+      // What two versions of Blocus do not write alike must not be sent for ever.
+      if (head.print !== mine && settled !== `${mine} ${head.print}`) {
+        const answer = head.busy ? { head } : await askDevice('planning', { planner: data })
+        if (answer.head.busy) {
+          setSync(`en attente : ${link.name} est en train de servir`)
+          return false
+        }
+        takePlanner(answer.head.planner)
+        await flush()
+        mine = await planPrint()
+        head = (await askDevice('bonjour', { print: mine })).head
+        settled = `${mine} ${head.print}`
+      }
+      await copyPictures(mine)
+      if (head.print === mine) showSynced()
+      setSync(`à jour à ${new Date().toLocaleTimeString('fr-BE', { hour: '2-digit', minute: '2-digit' })}`)
+      return true
+    }
+    let syncTimer = null
+    // Soon after a change, then every ten seconds while the tablet answers, every thirty otherwise.
+    const syncDelay = { true: 10_000, false: 4000 }
+    function syncSoon(delay = 1500) {
+      if (!link || mobile) return
+      clearTimeout(syncTimer)
+      syncTimer = setTimeout(async () => {
+        const done = await inLine(syncOnce).catch(error => { setSync(error.status === 504 ? 'introuvable : ouvre Blocus dessus, sur le même Wi-Fi' : error.message) })
+        syncSoon(syncDelay[done] ?? 30_000)
+      }, delay)
+    }
+    window.addEventListener('focus', () => syncSoon(300))
+
+    // Finds the tablet that has this key: where it was last, at the address that is typed, or on the whole Wi-Fi.
+    async function findDevice({ key, address }, typed = '') {
+      const tried = new Set()
+      let failure = null
+      const attempt = async candidate => {
+        if (!candidate || tried.has(candidate)) return null
+        tried.add(candidate)
+        const { head } = await askDevice('bonjour', { print: '' }, undefined, { key, address: candidate }).catch(error => { failure = error; return {} })
+        return head && { address: candidate, name: head.name }
+      }
+      const found = await attempt(typed) ?? (typed ? null : await attempt(address))
+      if (found) return found
+      if (!typed) for (const candidate of (await api('GET', '/api/voisins')).addresses) { const other = await attempt(candidate); if (other) return other }
+      if (failure?.status === 400) throw failure
+      throw new Error(failure && failure.status !== 504 ? 'Un appareil a répondu, mais ce n’est pas le bon code. Vérifie-le, et garde la fenêtre du code ouverte sur la tablette.'
+        : 'Aucune tablette trouvée. Vérifie que les deux appareils sont sur le même Wi-Fi et que Blocus y est ouvert. Certains réseaux (campus, résidence) empêchent les appareils de se voir : utilise alors le partage de connexion de ton téléphone.')
+    }
+    async function pairWith(code, typed) {
+      const clean = code.toUpperCase().replace(/[^A-Z0-9]/g, '')
+      if (clean.length !== 12) throw new Error('Le code a 12 lettres et chiffres.')
+      const key = await keyOfCode(clean)
+      await inLine(async () => { setLink({ key, ...await findDevice({ key }, typed.trim()) }) })
+      render()
+      toast(`Associé à ${link.name}.`)
+      typedAt = 0
+      syncSoon(0)
+    }
+    async function syncNow() {
+      setSync('recherche…')
+      try {
+        await inLine(async () => { setLink({ ...link, ...await findDevice(link) }) })
+        await inLine(syncOnce)
+      } catch (error) { setSync(error.message) }
+      syncSoon(10_000)
+    }
+    // The other files of the courses can weigh a lot: only when the student asks.
+    async function copyFiles() {
+      try {
+        setSync('comparaison des fichiers…')
+        const [here, there] = [await localList(), (await askDevice('fichiers')).head.files]
+        const missing = []
+        for (const [code, files] of Object.entries(here)) {
+          const names = list => new Set(list.map(file => file.path))
+          const [mine, theirs] = [names(files), names(there[code] ?? [])]
+          for (const file of files) if (!theirs.has(file.path)) missing.push({ code, ...file, toDevice: true })
+          for (const file of there[code] ?? []) if (!mine.has(file.path)) missing.push({ code, ...file, toDevice: false })
+        }
+        const wanted = missing.filter(file => file.size <= 100e6)
+        const total = files => files.reduce((sum, file) => sum + file.size, 0)
+        const [out, back] = [wanted.filter(file => file.toDevice), wanted.filter(file => !file.toDevice)]
+        if (!wanted.length) return setSync('tous les fichiers des cours sont des deux côtés')
+        if (!await ask({ title: 'Copier les fichiers des cours ?', ok: 'Copier', text: [out.length && `Vers ${link.name} : ${plural(out.length, 'fichier')} (${sizeLabel(total(out))}).`,
+          back.length && `Vers cet ordinateur : ${plural(back.length, 'fichier')} (${sizeLabel(total(back))}).`, 'Aucun fichier n’est remplacé. Garde Blocus ouvert sur les deux appareils.'].filter(Boolean).join('\n') })) return setSync('à jour')
+        let failed = 0
+        for (const [index, { code, path, toDevice }] of wanted.entries()) {
+          setSync(`fichier ${index + 1} sur ${wanted.length} : ${path.split('/').pop()}`)
+          await copyFile(code, path, toDevice).catch(error => { if (error.status === 504) throw error; failed++ })
+        }
+        setSync(failed ? `${plural(failed, 'fichier n’a pas pu être copié', 'fichiers n’ont pas pu être copiés')}` : `${plural(wanted.length, 'fichier copié', 'fichiers copiés')}`)
+        render()
+      } catch (error) { setSync(error.message) }
+    }
+    function forgetLink() {
+      if (!link) return
+      setLink(null)
+      clearTimeout(syncTimer)
+      if (mobile) mobile.silent()
+    }
+    // Before old data is put back, or none: the other device would bring back all the rest.
+    const partingNote = () => link ? `\n${link.name[0].toUpperCase()}${link.name.slice(1)} sera dissocié : sinon il ramènerait ce qui disparaît ici.` : ''
+    function renderLink() {
+      if (link) {
+        return h('section', { class: 'panel stack' },
+          h('h2', {}, 'Tablette et téléphone'),
+          h('p', {}, 'Associé à ', h('strong', {}, link.name), ' : ', h('span', { id: 'sync-state', role: 'status' }, syncState), '.'),
+          h('p', { class: 'muted small' }, 'Fiches, progression, tâches et notes passent d’un appareil à l’autre toutes seules, tant que Blocus est ouvert sur les deux et qu’ils sont sur le même Wi-Fi. « Synchronisé », en haut, dit que l’autre a tout.'),
+          h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', onclick: syncNow }, 'Synchroniser maintenant'),
+            h('button', { type: 'button', class: 'btn', onclick: async ({ currentTarget: button }) => { button.disabled = true; await inLine(copyFiles); button.disabled = false } }, 'Copier les fichiers des cours'),
+            h('button', { type: 'button', class: 'link-btn', onclick: () => { forgetLink(); render() } }, 'Dissocier')))
+      }
+      const code = draft('pair-code', h('input', { type: 'text', autocomplete: 'off', spellcheck: false, placeholder: 'ABCD EFGH JKLM', 'data-key': 'pair-code', 'aria-label': 'Code affiché par la tablette' }))
+      const address = draft('pair-address', h('input', { type: 'text', autocomplete: 'off', placeholder: '192.168.1.20', 'data-key': 'pair-address', 'aria-label': 'Adresse de la tablette' }))
+      const result = h('p', { class: 'muted small', role: 'status' })
+      return h('section', { class: 'panel stack' },
+        h('h2', {}, 'Tablette et téléphone'),
+        h('p', {}, 'Garde le même planning sur cet ordinateur et sur ta tablette : ce que tu fais sur l’un arrive sur l’autre.'),
+        h('ol', { class: 'rich' }, h('li', {}, 'Mets les deux appareils sur le même Wi-Fi.'),
+          h('li', {}, 'Sur la tablette, dans Blocus : Réglages → Sur cet appareil → « Associer à mon ordinateur ».'), h('li', {}, 'Tape ici le code affiché.')),
+        h('form', { class: 'row', onsubmit: async event => {
+          event.preventDefault()
+          const button = event.submitter ?? event.target.querySelector('button')
+          button.disabled = true
+          result.textContent = 'Recherche de la tablette…'
+          await pairWith(code.value, address.value).then(() => { drafts.delete('pair-code') }, error => { result.textContent = error.message })
+          button.disabled = false
+        } }, code, h('button', { class: 'btn primary' }, 'Associer')),
+        result,
+        h('details', {}, h('summary', {}, 'La tablette n’est pas trouvée ?'),
+          h('label', { class: 'field-label' }, 'Son adresse, affichée sous le code', address)))
+    }
+
     // A closing tab cannot wait for a 1 MB save: keep it in this browser, boot() replays it if nothing changed meanwhile.
     window.addEventListener('pagehide', () => {
       if (!token || !data || !dirty() || conflict) return
@@ -1603,6 +1991,7 @@
                 onclick: () => { setTheme(value); render() } }, label))))),
         renderAISettings(),
         renderPlanSettings(),
+        token && !mobile && renderLink(),
         mobile ? renderPhone() : h('section', { class: 'panel stack' },
           h('h2', {}, 'Dossier Blocus'),
           token
@@ -1626,7 +2015,8 @@
           h('h2', { class: 'danger' }, 'Tout recommencer'),
           h('p', { class: 'muted small' }, 'Efface tous les cours, tâches et notes de Blocus. Les fichiers des cours restent sur ton ' + (mobile ? 'appareil.' : 'disque.')),
           h('div', {}, h('button', { type: 'button', class: 'btn danger', onclick: async () => {
-            if (!await ask({ title: 'Tout effacer ?', text: 'Tes cours, tâches, notes, fiches et ta progression disparaissent de Blocus. Exporte-les d’abord si tu veux les garder.\n' + backupPlace, ok: 'Tout effacer', danger: true })) return
+            if (!await ask({ title: 'Tout effacer ?', text: 'Tes cours, tâches, notes, fiches et ta progression disparaissent de Blocus. Exporte-les d’abord si tu veux les garder.\n' + backupPlace + partingNote(), ok: 'Tout effacer', danger: true })) return
+            forgetLink()
             data = known = null
             if (!token) localStorage.removeItem(storageKey)
             renderOnboarding({})
@@ -1637,12 +2027,17 @@
     function renderPhone() {
       return h('section', { class: 'panel stack' },
         h('h2', {}, 'Sur cet appareil'),
-        h('p', {}, h('strong', {}, 'Passer d’un appareil à l’autre'), ' : exporte sur l’un, importe sur l’autre, puis choisis « Fusionner ». Le travail fait des deux côtés est réuni.'),
-        h('ol', { class: 'rich' },
-          h('li', {}, 'Sur l’ordinateur : Réglages → Exporter, puis envoie-toi le fichier (Drive, e-mail, câble…).'),
-          h('li', {}, mobile.ios ? 'Ici : Mes données → Importer. Fiches, progression, tâches et images arrivent avec.' : 'Ici : ouvre le fichier avec « Partager » → Blocus, ou Mes données → Importer. Fiches, progression, tâches et images arrivent avec.'),
-          h('li', {}, 'Pour le retour, fais l’inverse : Exporter ici, Importer sur l’ordinateur.')),
-        h('p', { class: 'muted small' }, 'Les PDF et les autres fichiers du cours ne sont pas dans l’export : reprends-les en ligne avec « Tout télécharger », ou ajoute-les depuis la page du cours.'),
+        h('p', {}, h('strong', {}, 'Avec ton ordinateur'), link ? ' : associé. Fiches, progression, tâches et notes passent de l’un à l’autre quand Blocus est ouvert sur les deux, sur le même Wi-Fi. « Synchronisé », en haut, dit que l’ordinateur a tout.'
+          : ' : garde le même planning sur les deux. Ce que tu fais sur l’un arrive sur l’autre, par ton Wi-Fi.'),
+        h('div', { class: 'row' }, h('button', { type: 'button', class: link ? 'btn' : 'btn primary', onclick: showCode }, link ? 'Associer à nouveau' : 'Associer à mon ordinateur'),
+          link && h('button', { type: 'button', class: 'link-btn', onclick: () => { forgetLink(); render() } }, 'Dissocier')),
+        h('details', {}, h('summary', {}, 'Sans Wi-Fi commun : par un fichier'),
+          h('p', {}, 'Exporte sur l’un, importe sur l’autre, puis choisis « Fusionner ». Le travail fait des deux côtés est réuni.'),
+          h('ol', { class: 'rich' },
+            h('li', {}, 'Sur l’ordinateur : Réglages → Exporter, puis envoie-toi le fichier (Drive, e-mail, câble…).'),
+            h('li', {}, mobile.ios ? 'Ici : Mes données → Importer. Fiches, progression, tâches et images arrivent avec.' : 'Ici : ouvre le fichier avec « Partager » → Blocus, ou Mes données → Importer. Fiches, progression, tâches et images arrivent avec.'),
+            h('li', {}, 'Pour le retour, fais l’inverse : Exporter ici, Importer sur l’ordinateur.')),
+          h('p', { class: 'muted small' }, 'Les PDF et les autres fichiers du cours ne sont pas dans l’export : reprends-les en ligne avec « Tout télécharger », ou ajoute-les depuis la page du cours.')),
         h('p', { class: 'muted small' }, 'Tes données sont dans l’espace privé de l’app : la désinstaller les efface. Exporte-les avant.'),
         mobile.pen.apps && h('div', { class: 'row' }, h('span', {}, `App pour écrire au stylet : ${mobile.pen.app?.label ?? 'pas encore choisie'}.`),
           h('button', { type: 'button', class: 'btn', onclick: () => chooseApp(mobile.pen).then(render) }, 'Choisir')),
@@ -1659,10 +2054,11 @@
       if (!names.length) return inform('Aucune copie', 'Blocus en fait une à chaque heure d’utilisation, et avant chaque import.')
       const label = name => { const [, date, hour, minute] = name.match(/^blocus-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})/) ?? []; return date ? `${format(date, { weekday: 'long', day: 'numeric', month: 'long' })}, ${hour} h ${minute}` : name }
       const choice = h('select', { 'aria-label': 'Copie' }, names.map(name => h('option', { value: name }, label(name))))
-      if (await modal([h('h2', {}, 'Restaurer une copie'), h('p', { class: 'muted small' }, 'Elle remplace tes données actuelles, qui sont copiées avant.'), choice, dialogButtons('Annuler', 'Restaurer', true)]) !== 'ok') return
+      if (await modal([h('h2', {}, 'Restaurer une copie'), h('p', { class: 'muted small' }, 'Elle remplace tes données actuelles, qui sont copiées avant.' + partingNote()), choice, dialogButtons('Annuler', 'Restaurer', true)]) !== 'ok') return
       try {
         await flush()
         await mobile.restore(choice.value)
+        forgetLink()
         // What this page still holds must not be written over it.
         edits = savedEdits
         location.reload()
@@ -1891,7 +2287,7 @@
             h('div', { class: 'row', style: 'gap: 12px 18px' }, h('button', { type: 'button', class: 'btn primary', onclick: () => chooseRoot() }, 'Choisir mon dossier Blocus'),
               h('button', { type: 'button', class: 'link-btn', onclick: () => chooseRoot({ typed: true }) }, 'Indiquer le chemin à la main'))]
           : [h('p', { class: 'muted' }, 'Par quoi veux-tu commencer ?'),
-            mobile && h('p', {}, 'Tu utilises déjà Blocus sur un ordinateur ? Là-bas, va dans Réglages → Exporter, envoie-toi le fichier, puis importe-le ici.'),
+            mobile && choice('Associer à mon ordinateur', 'Tu utilises déjà Blocus dessus ? Tout arrive ici par ton Wi-Fi, et reste à jour des deux côtés.', showCode),
             choice('Importer un fichier', mobile ? 'Ton export Blocus (fiches, progression et images), ou un programme partagé par un ami.' : 'Un export Blocus fait sur un autre appareil, ou un programme partagé par un ami.', () => document.querySelector('#import-file').click()),
             choice('Commencer avec un planning vide', token ? 'Ajoute tes cours à la main ou importe-les depuis Moodle.' : 'Ajoute tes cours à la main.', () => start(normalize({})))]))
     }
@@ -2115,7 +2511,13 @@
       // Twice: something typed while the first save was running still needs its own.
       if (dirty()) await flush()
       if (dirty()) await flush()
-      return !(dirty() || conflict)
+      if (dirty() || conflict) return false
+      // The tablet was there a moment ago: it gets the last changes before this computer closes.
+      if (link && syncState.startsWith('à jour') && saveState.textContent !== 'Synchronisé') {
+        typedAt = 0
+        await Promise.race([inLine(syncOnce).catch(() => {}), new Promise(done => setTimeout(done, 3000))])
+      }
+      return true
     }
     quitButton.addEventListener('click', async () => {
       if (!await ask({ title: 'Quitter Blocus ?', text: 'Ton travail est enregistré dans ton dossier. Relance l’app pour continuer.', ok: 'Quitter' })) return
@@ -2147,6 +2549,7 @@
         if (!imported) throw new Error()
         const choice = data?.courses.length ? await chooseImport(imported) : 'remplacer'
         if (!choice) return
+        if (choice === 'remplacer' && data?.courses.length) forgetLink()
         let failed = 0
         for (const course of imported.courses) failed += await unpackPictures(course.code, course.academy, content.images?.[course.code])
         for (const code of Object.keys(localFiles)) delete localFiles[code]
@@ -2171,7 +2574,7 @@
     const chooseImport = imported => modal([h('h2', {}, 'Que faire de ce fichier ?'),
       h('p', {}, h('strong', {}, 'Fusionner'), isProgram(imported) ? ' ajoute ses cours, ses liens et ses fichiers aux tiens. Rien de ce que tu as ne change.'
         : ' réunit les deux : fiches, progression et tâches de chaque côté. Quand la même chose a changé des deux côtés, la plus récente est gardée.'),
-      h('p', {}, h('strong', {}, 'Tout remplacer'), ' efface d’abord tes cours, tâches, notes et fiches actuels.'),
+      h('p', {}, h('strong', {}, 'Tout remplacer'), ' efface d’abord tes cours, tâches, notes et fiches actuels.' + partingNote()),
       h('p', { class: 'muted small' }, backupPlace),
       h('div', { class: 'actions', style: 'margin-top: 0; justify-content: flex-end' },
         h('button', { type: 'button', class: 'btn', onclick: event => event.target.closest('dialog').close('') }, 'Annuler'),
@@ -2269,7 +2672,12 @@
       }
       if (data) readRoute()
       data ? render() : renderOnboarding({})
+      syncSoon(0)
       if (mobile) {
+        // Refused or without a network: said when the student pairs again.
+        const listen = () => link && mobile.listen().catch(() => {})
+        window.blocusResume = listen
+        listen()
         window.blocusShared = takeShared
         await takeShared()
       }

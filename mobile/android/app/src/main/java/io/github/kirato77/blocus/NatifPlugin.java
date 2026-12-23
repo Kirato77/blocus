@@ -12,7 +12,9 @@ import android.content.pm.ResolveInfo;
 import android.content.res.Resources;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
@@ -25,18 +27,31 @@ import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
+import com.getcapacitor.PermissionState;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -44,6 +59,12 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -52,7 +73,7 @@ import org.json.JSONException;
 import org.json.JSONTokener;
 
 /** What the page cannot do by itself: atomic writes, a safe place for the API key, files for other apps, the student's sites. */
-@CapacitorPlugin(name = "Natif")
+@CapacitorPlugin(name = "Natif", permissions = @Permission(alias = "reseau", strings = { "android.permission.ACCESS_LOCAL_NETWORK" }))
 public class NatifPlugin extends Plugin {
 
     private static final String KEYSTORE = "AndroidKeyStore";
@@ -448,5 +469,106 @@ public class NatifPlugin extends Plugin {
 
     private SharedPreferences store() {
         return getContext().getSharedPreferences("cle", Context.MODE_PRIVATE);
+    }
+
+    // ---------- The student's computer, on the same network: it calls, the page answers ----------
+
+    private static final int LONGEST_MESSAGE = 32_000_000;
+    private final Map<String, CompletableFuture<byte[]>> answers = new ConcurrentHashMap<>();
+    // Two at a time: anyone on the network can connect, and must not be able to fill the memory.
+    private final ExecutorService callers = Executors.newFixedThreadPool(2);
+    private ServerSocket listener = null;
+
+    @PluginMethod
+    public void listen(PluginCall call) {
+        if (Build.VERSION.SDK_INT < 37 || getPermissionState("reseau") == PermissionState.GRANTED) startListening(call);
+        else if (call.getBoolean("ask", false)) requestPermissionForAlias("reseau", call, "networkAnswered");
+        else call.reject("autorisation absente");
+    }
+
+    @PermissionCallback
+    private void networkAnswered(PluginCall call) {
+        if (getPermissionState("reseau") == PermissionState.GRANTED) startListening(call);
+        else call.reject("Android n’autorise pas Blocus à utiliser le réseau local. Change-le dans Paramètres → Applications → Blocus → Autorisations.");
+    }
+
+    private synchronized void startListening(PluginCall call) {
+        try {
+            if (listener == null || listener.isClosed()) {
+                ServerSocket opened = new ServerSocket();
+                opened.setReuseAddress(true);
+                opened.bind(new InetSocketAddress(call.getInt("port", 47636)));
+                listener = opened;
+                new Thread(() -> {
+                    while (!opened.isClosed()) {
+                        try {
+                            Socket socket = opened.accept();
+                            callers.execute(() -> serve(socket));
+                        } catch (IOException error) {
+                            // Closed, or a caller that left at once.
+                        }
+                    }
+                }).start();
+            }
+            JSArray addresses = new JSArray();
+            for (NetworkInterface network : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!network.isUp() || network.isLoopback()) continue;
+                for (InetAddress address : Collections.list(network.getInetAddresses())) if (address instanceof Inet4Address) addresses.put(address.getHostAddress());
+            }
+            String name = Settings.Global.getString(getContext().getContentResolver(), Settings.Global.DEVICE_NAME);
+            call.resolve(new JSObject().put("addresses", addresses).put("name", name == null ? Build.MODEL : name));
+        } catch (Exception error) {
+            call.reject(String.valueOf(error.getMessage()), error);
+        }
+    }
+
+    @PluginMethod
+    public synchronized void unlisten(PluginCall call) {
+        try {
+            if (listener != null) listener.close();
+        } catch (IOException error) {
+            // Closed all the same.
+        }
+        listener = null;
+        call.resolve();
+    }
+
+    /** One question, one answer: each is its length on 4 bytes, then its bytes, sealed by the page. */
+    private void serve(Socket socket) {
+        String id = UUID.randomUUID().toString();
+        CompletableFuture<byte[]> answer = new CompletableFuture<>();
+        try (Socket open = socket) {
+            open.setSoTimeout(15_000);
+            DataInputStream input = new DataInputStream(open.getInputStream());
+            int size = input.readInt();
+            if (size < 1 || size > LONGEST_MESSAGE) return;
+            // Grows with what really arrives, not with the length that was announced.
+            ByteArrayOutputStream message = new ByteArrayOutputStream();
+            byte[] piece = new byte[65536];
+            while (message.size() < size) {
+                int count = input.read(piece, 0, Math.min(piece.length, size - message.size()));
+                if (count < 0) return;
+                message.write(piece, 0, count);
+            }
+            answers.put(id, answer);
+            notifyListeners("call", new JSObject().put("id", id).put("data", Base64.encodeToString(message.toByteArray(), Base64.NO_WRAP)));
+            byte[] reply = answer.get(50, TimeUnit.SECONDS);
+            if (reply.length == 0) return;
+            DataOutputStream output = new DataOutputStream(open.getOutputStream());
+            output.writeInt(reply.length);
+            output.write(reply);
+            output.flush();
+        } catch (Exception error) {
+            // The caller left, or nothing answered it: it will call again.
+        } finally {
+            answers.remove(id);
+        }
+    }
+
+    @PluginMethod
+    public void answer(PluginCall call) {
+        CompletableFuture<byte[]> waiting = answers.get(call.getString("id", ""));
+        if (waiting != null) waiting.complete(Base64.decode(call.getString("data", ""), Base64.NO_WRAP));
+        call.resolve();
     }
 }

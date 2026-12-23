@@ -2,7 +2,7 @@
 //   node tests/android.mjs <app.apk>
 // The page is driven through the WebView's DevTools (open on emulator images, whatever the app says), the phone
 // through adb. Screenshots go to tests/ecrans/.
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:https'
 import { tmpdir } from 'node:os'
@@ -567,6 +567,23 @@ try {
   await wait(2000)
   assert.ok((await text()).includes('2 / 3'), 'another page came up')
   await until(() => page.evaluate('(() => { const canvas = document.querySelector(\'.viewer .page[data-page="2"] canvas\'); return canvas && Math.abs(canvas.width / canvas.clientWidth - devicePixelRatio) < 0.2 })()'), 'the slide was not drawn again for its new size')
+  await click('Fermer')
+
+  step('kept the same as the computer')
+  await goTo('#/reglages', 'Associer à mon ordinateur')
+  await click('Associer à mon ordinateur')
+  await sees('Tape ce code')
+  await shot('24-code')
+  adb('forward', 'tcp:47636', 'tcp:47636')
+  const computer = spawn(process.execPath, [join(import.meta.dirname, 'computer.mjs'), await page.evaluate('document.querySelector(".pair-code").textContent'), 'Du téléphone'], { stdio: 'inherit' })
+  const finished = new Promise(done => computer.on('exit', done))
+  await until(() => page.evaluate(`mobile.present('DUPC', 'Cours 1/leçon.txt')`), 'the computer’s file did not come', 60)
+  await goTo('#/academy/DUPC/notion/du-pc', 'Fiche du PC')
+  await until(() => page.evaluate('document.querySelector("figure img")?.naturalWidth > 0'), 'the picture of the computer’s sheet is not shown')
+  await page.evaluate(`update(() => findCourse('DUPC').tasks.push({ text: 'Du téléphone', date: '', done: false })); true`)
+  assert.equal(await finished, 0, 'the computer did not get what was done here')
+  await until(() => page.evaluate('document.querySelector("#save-state").textContent === "Synchronisé"'), 'nothing says that the computer has it all')
+  await shot('24-synchronise')
   console.log('Android test OK')
 } catch (error) {
   await shot('echec').catch(() => {})

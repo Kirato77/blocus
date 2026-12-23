@@ -7,7 +7,8 @@ import { createHash, randomBytes } from 'node:crypto'
 import { createReadStream, createWriteStream } from 'node:fs'
 import { access, constants, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { homedir, tmpdir } from 'node:os'
+import { connect, createServer as createTcpServer, isIP } from 'node:net'
+import { homedir, networkInterfaces, tmpdir } from 'node:os'
 import { basename, delimiter, dirname, extname, isAbsolute, join, resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
 import { Readable } from 'node:stream'
@@ -550,6 +551,30 @@ const routes = {
     const folder = courseFolder(await requireRoot(), url.searchParams.get('code') ?? '')
     return { path: await savePicture(folder, url.searchParams.get('path') ?? '', await readBytes(request, pictureLimit)) }
   },
+  // A course file from the student's other device. Never over a file that is there.
+  'POST /api/ranger': async (request, url) => {
+    const path = url.searchParams.get('path') ?? ''
+    // Under the same name as there, whatever this app would have called it: the sheets give it.
+    const target = readTarget(courseFolder(await requireRoot(), url.searchParams.get('code') ?? ''), path)
+    if (!allowedExtensions.has(extname(target).toLowerCase()) || (process.platform === 'win32' && /[<>:"|?*]/.test(path))) throw new HttpError(415, 'Type ou nom de fichier refusé')
+    const content = await readBytes(request, 101e6)
+    await mkdir(dirname(target), { recursive: true })
+    // In two steps: a copy cut short must not pass for the file.
+    const part = `${target}.part`
+    try {
+      await writeFile(part, content)
+      await access(target).then(() => {}, () => rename(part, target))
+    } finally { await rm(part, { force: true }) }
+    return { ok: true }
+  },
+  'POST /api/presents': async request => {
+    const { code, paths } = await readBody(request)
+    const folder = courseFolder(await requireRoot(), code)
+    const there = []
+    for (const path of Array.isArray(paths) ? paths : []) if (await Promise.resolve().then(() => stat(readTarget(folder, path))).then(info => info.isFile(), () => false)) there.push(path)
+    return { paths: there }
+  },
+  'GET /api/voisins': async () => ({ addresses: await neighbours() }),
   'POST /api/telecharger': async request => {
     const { code, path } = await readBody(request)
     const root = await requireRoot()
@@ -765,6 +790,67 @@ const pagePolicy = html => ["default-src 'none'",
   `script-src ${[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([, code]) => `'sha256-${createHash('sha256').update(code).digest('base64')}'`).join(' ')}`,
   "style-src 'unsafe-inline'", "img-src 'self' data: blob:", "connect-src 'self'", "form-action 'none'", "base-uri 'none'", "frame-ancestors 'none'"].join('; ')
 
+// ---------- The student's phone or tablet, on the same network ----------
+
+// The computer calls and the other device answers, so that no firewall of the computer has to be opened. The page seals the
+// messages (« Another device » in index.html): what goes through here cannot be read, and nothing of this server can be
+// reached from the network. A message: its length on 4 bytes, then its bytes; one question and one answer per connection.
+const devicePort = 47636
+const deviceLimit = 32e6
+
+export function callDevice(address, message) {
+  return new Promise((done, fail) => {
+    const socket = connect({ host: address, port: devicePort })
+    const chunks = []
+    let size = 0
+    const gone = text => { socket.destroy(); fail(new HttpError(504, text)) }
+    // Short to find out that nobody is there, then long enough to merge a large planner.
+    socket.setTimeout(2500, () => gone('L’autre appareil ne répond pas.'))
+    socket.once('connect', () => {
+      socket.setTimeout(60_000)
+      const length = Buffer.alloc(4)
+      length.writeUInt32BE(message.length)
+      socket.write(length)
+      socket.write(message)
+    })
+    socket.on('data', chunk => {
+      chunks.push(chunk)
+      size += chunk.length
+      if (size > deviceLimit) gone('Réponse trop grosse')
+    })
+    socket.once('error', () => gone('L’autre appareil ne répond pas.'))
+    socket.once('close', () => {
+      const answer = Buffer.concat(chunks)
+      if (answer.length < 4 || answer.length !== 4 + answer.readUInt32BE(0)) return fail(new HttpError(502, 'L’autre appareil a refusé.'))
+      done(answer.subarray(4))
+    })
+  })
+}
+
+// Addresses of this computer's own local networks where something listens on Blocus's port. Only when the student asks.
+async function neighbours() {
+  const virtual = /^(docker|br-|veth|virbr|vmnet|vboxnet|tailscale|zt|wg|tun|tap|utun|bridge|llw|awdl)|vethernet|virtualbox|vmware/i
+  const mine = Object.entries(networkInterfaces()).filter(([name]) => !virtual.test(name)).flatMap(([, addresses]) => addresses)
+    .filter(item => item.family === 'IPv4' && !item.internal && !item.address.startsWith('169.254.')).map(item => item.address)
+  const candidates = [...new Set(mine.map(address => address.replace(/\d+$/, '')))].slice(0, 4)
+    .flatMap(network => Array.from({ length: 254 }, (_, index) => network + (index + 1))).filter(address => !mine.includes(address))
+  const found = []
+  const next = async () => {
+    for (let address; (address = candidates.shift());) {
+      const open = await new Promise(done => {
+        const socket = connect({ host: address, port: devicePort })
+        const end = value => { socket.destroy(); done(value) }
+        socket.setTimeout(700, () => end(false))
+        socket.once('connect', () => end(true))
+        socket.once('error', () => end(false))
+      })
+      if (open) found.push(address)
+    }
+  }
+  await Promise.all(Array.from({ length: 128 }, next))
+  return found
+}
+
 const server = createServer(async (request, response) => {
   const text = { 'content-type': 'text/plain; charset=utf-8' }
   try {
@@ -783,6 +869,12 @@ const server = createServer(async (request, response) => {
     if ((request.headers['x-blocus'] ?? url.searchParams.get('t')) !== token) throw new HttpError(403, 'Session expirée : recharge la page.')
     if (request.method === 'GET' && url.pathname === '/api/fichier') return await sendLocal(url, response)
     if (request.method === 'POST' && url.pathname === '/api/ia') return await askAI(request, response)
+    if (request.method === 'POST' && url.pathname === '/api/appareil') {
+      const address = url.searchParams.get('adresse') ?? ''
+      if (!isIP(address)) throw new HttpError(400, 'Adresse refusée : il faut des chiffres, comme 192.168.1.20.')
+      const answer = await callDevice(address, await readBytes(request, deviceLimit))
+      return response.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' }).end(answer)
+    }
     const route = routes[`${request.method} ${url.pathname}`]
     if (!route) throw new HttpError(404, 'Introuvable')
     json(response, await route(request, url))
@@ -910,6 +1002,24 @@ if (isMain && process.argv[2] === '--test') {
   await writeFile(join(sample, 'T1', 'faux.pdf'), 'Pas un PDF, mais une page assez longue pour passer pour du texte.')
   await assert.rejects(ask([{ path: 'faux.pdf' }], true), /lisible dans faux\.pdf/)
   await rm(sample, { recursive: true, force: true })
+  // The other device: a long answer in pieces, one that is cut, a refusal, and nobody.
+  const long = randomBytes(3_000_000)
+  let behave = null
+  const tablet = createTcpServer(socket => {
+    const chunks = []
+    socket.on('data', chunk => { chunks.push(chunk); const all = Buffer.concat(chunks); if (all.length > 4 && all.length === 4 + all.readUInt32BE(0)) behave(socket, all.subarray(4)) })
+    socket.on('error', () => {})
+  })
+  await new Promise(done => tablet.listen(devicePort, '127.0.0.1', done))
+  const framed = bytes => { const length = Buffer.alloc(4); length.writeUInt32BE(bytes.length); return Buffer.concat([length, bytes]) }
+  behave = (socket, question) => { assert.deepEqual(question, long); socket.end(framed(Buffer.concat([question, Buffer.from('fin')]))) }
+  assert.deepEqual(await callDevice('127.0.0.1', long), Buffer.concat([long, Buffer.from('fin')]))
+  behave = socket => socket.end(framed(long).subarray(0, 1000))
+  await assert.rejects(callDevice('127.0.0.1', Buffer.from('a')), error => error.status === 502)
+  behave = socket => socket.end()
+  await assert.rejects(callDevice('127.0.0.1', Buffer.from('a')), error => error.status === 502)
+  await new Promise(done => tablet.close(done))
+  await assert.rejects(callDevice('127.0.0.1', Buffer.from('a')), error => error.status === 504)
   console.log('Tests OK')
   process.exit(0)
 }

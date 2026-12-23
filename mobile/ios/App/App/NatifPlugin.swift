@@ -1,4 +1,5 @@
 import Capacitor
+import Network
 import Security
 import UIKit
 
@@ -19,7 +20,10 @@ class NatifPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentInteractionControllerD
         CAPPluginMethod(name: "site", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "evaluate", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "showSite", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "closeSite", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "closeSite", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "listen", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "unlisten", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "answer", returnType: CAPPluginReturnPromise)
     ]
 
     private var preview: UIDocumentInteractionController?
@@ -146,6 +150,99 @@ class NatifPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentInteractionControllerD
             self.opened?.remove()
             self.opened = nil
             call.resolve()
+        }
+    }
+
+    // MARK: The student's computer, on the same network: it calls, the page answers
+
+    private static let longestMessage = 32_000_000
+    // Everything below runs there, one thing at a time.
+    private let network = DispatchQueue(label: "blocus.reseau")
+    private var listener: NWListener?
+    private var callers: [String: NWConnection] = [:]
+
+    /// A new listener each time: iOS may have closed the last one while Blocus was away.
+    @objc func listen(_ call: CAPPluginCall) {
+        let name = UIDevice.current.name
+        network.async { [self] in
+            listener?.cancel()
+            let settings = NWParameters.tcp
+            settings.allowLocalEndpointReuse = true
+            guard let port = NWEndpoint.Port(rawValue: UInt16(call.getInt("port") ?? 47636)), let opened = try? NWListener(using: settings, on: port) else { return call.reject("réseau indisponible") }
+            opened.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    call.resolve(["name": name, "addresses": Self.addresses()])
+                case .failed(let error), .waiting(let error):
+                    call.reject("iOS n’autorise pas Blocus à utiliser le réseau local (Réglages → Apps → Blocus → Réseau local) : \(error.localizedDescription)")
+                default: break
+                }
+            }
+            opened.newConnectionHandler = { [weak self] in self?.serve($0) }
+            opened.start(queue: network)
+            listener = opened
+        }
+    }
+
+    @objc func unlisten(_ call: CAPPluginCall) {
+        network.async { [self] in
+            listener?.cancel()
+            listener = nil
+            call.resolve()
+        }
+    }
+
+    /// One question, one answer: each is its length on 4 bytes, then its bytes, sealed by the page.
+    private func serve(_ connection: NWConnection) {
+        // Two at a time: anyone on the network can connect, and must not be able to fill the memory.
+        guard callers.count < 2 else { return connection.cancel() }
+        let id = UUID().uuidString
+        callers[id] = connection
+        connection.start(queue: network)
+        connection.receive(minimumIncompleteLength: 4, maximumLength: 4) { [weak self] head, _, _, _ in
+            let size = head?.reduce(0) { $0 << 8 | Int($1) } ?? 0
+            guard let self, head?.count == 4, size > 0, size <= Self.longestMessage else { self?.leave(id); return }
+            self.receive(id, connection, Data(), size)
+        }
+        network.asyncAfter(deadline: .now() + 60) { [weak self] in self?.leave(id) }
+    }
+
+    private func receive(_ id: String, _ connection: NWConnection, _ received: Data, _ size: Int) {
+        guard received.count < size else {
+            return notifyListeners("call", data: ["id": id, "data": received.base64EncodedString()])
+        }
+        connection.receive(minimumIncompleteLength: 1, maximumLength: min(1_048_576, size - received.count)) { [weak self] piece, _, _, _ in
+            guard let self, let piece, !piece.isEmpty else { self?.leave(id); return }
+            self.receive(id, connection, received + piece, size)
+        }
+    }
+
+    private func leave(_ id: String) {
+        callers.removeValue(forKey: id)?.cancel()
+    }
+
+    @objc func answer(_ call: CAPPluginCall) {
+        let id = call.getString("id") ?? ""
+        let reply = Data(base64Encoded: call.getString("data") ?? "") ?? Data()
+        network.async { [self] in
+            call.resolve()
+            guard let connection = callers[id], !reply.isEmpty else { return leave(id) }
+            var size = UInt32(reply.count).bigEndian
+            connection.send(content: Data(bytes: &size, count: 4) + reply, completion: .contentProcessed { [weak self] _ in self?.leave(id) })
+        }
+    }
+
+    /// The addresses of this device on its networks, for a student who types one on the computer.
+    private static func addresses() -> [String] {
+        var first: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&first) == 0, let start = first else { return [] }
+        defer { freeifaddrs(start) }
+        return sequence(first: start, next: { $0.pointee.ifa_next }).compactMap { item in
+            let entry = item.pointee
+            guard let address = entry.ifa_addr, address.pointee.sa_family == UInt8(AF_INET), String(cString: entry.ifa_name).hasPrefix("en") else { return nil }
+            var text = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            guard getnameinfo(address, socklen_t(address.pointee.sa_len), &text, socklen_t(text.count), nil, 0, NI_NUMERICHOST) == 0 else { return nil }
+            return String(cString: text)
         }
     }
 }

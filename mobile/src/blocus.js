@@ -507,6 +507,20 @@
     }),
     'GET /api/fichiers': ({ query }) => listFiles(courseFolder(query.get('code') ?? '')),
     'POST /api/image': async ({ query, body }) => ({ path: await savePicture(query.get('code') ?? '', query.get('path') ?? '', body) }),
+    'POST /api/ranger': async ({ query, body }) => {
+      const [code, path] = [query.get('code') ?? '', query.get('path') ?? '']
+      // Under the same name as there, whatever this app would have called it: the sheets give it.
+      const target = `${courseFolder(code)}/${readPath(path)}`
+      if (!allowedExtensions.has(extensionOf(target).toLowerCase())) throw new Failure(415, 'Type de fichier refusé')
+      if (!await info(target)) await writeFile(target, body)
+      return { ok: true }
+    },
+    'POST /api/presents': async ({ body }) => {
+      const { code, paths } = JSON.parse(body)
+      const there = []
+      for (const path of paths) { try { if (await info(`${courseFolder(code)}/${readPath(path)}`)) there.push(path) } catch {} }
+      return { paths: there }
+    },
     'POST /api/renommer': ({ body }) => inTurn(async () => {
       const { from, to } = JSON.parse(body)
       const [source, target] = [courseFolder(from), courseFolder(to)]
@@ -951,6 +965,10 @@
       set follow(value) { keep(followKey, value) },
       open: () => Natif.launch({ id: kept(aiKey).id, beside: beside() }),
     },
+    // The student's computer calls (« Another device » in the page): the plugin carries sealed messages, the page answers.
+    // `ask`: Android 17 wants the student's permission for the local network. Gives the addresses to try and this device's name.
+    listen: (ask = false) => Natif.listen({ port: 47636, ask }),
+    silent: () => Natif.unlisten(),
     // What another app has shared with Blocus, once.
     async received() {
       const { text = '', files = [], error = '' } = ios ? {} : await Natif.received()
@@ -988,6 +1006,10 @@
   // No « quit » on a phone: what is not saved yet goes to disk as soon as the app leaves the screen.
   App.addListener('pause', () => window.blocusBeforeQuit?.())
   if (!ios) Natif.addListener('shared', () => window.blocusShared?.())
+  Natif.addListener('call', async ({ id, data }) => {
+    const answer = await Promise.resolve(window.blocusCall?.(Uint8Array.from(atob(data), letter => letter.charCodeAt(0)))).catch(() => null)
+    Natif.answer({ id, data: answer ? await base64(new Blob([answer])) : '' })
+  })
   // No store updates an app installed by hand: it says so when a new version is out, once its file is there.
   let looked = 0
   const lookForUpdate = async () => {
@@ -1001,6 +1023,7 @@
   }
   window.addEventListener('load', lookForUpdate)
   App.addListener('resume', lookForUpdate)
+  App.addListener('resume', () => window.blocusResume?.())
   // Android's back button: closes what is open, then goes back, then leaves.
   App.addListener('backButton', ({ canGoBack }) => {
     const dialog = [...document.querySelectorAll('dialog[open]')].at(-1)
