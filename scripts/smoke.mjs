@@ -34,7 +34,7 @@ const env = { BLOCUS_CONFIG_DIR: join(home, 'config'), XDG_DATA_HOME: join(home,
 
 let app = null
 try {
-  app = await startApp(command, env, args)
+  app = await startApp(command, env, args, true)
   const { api, evaluate, cdp, base } = app
   const screen = await until(async () => { const text = await evaluate('document.querySelector("#view")?.innerText'); return text?.includes('Bienvenue dans Blocus') && text })
   assert.ok(screen?.includes('Choisir mon dossier Blocus'), 'the window does not show the first-launch screen')

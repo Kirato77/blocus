@@ -4,15 +4,16 @@ import assert from 'node:assert/strict'
 
 export const wait = ms => new Promise(done => setTimeout(done, ms))
 // Waits for something to become true, and returns it.
-export async function until(check, seconds = 30) {
+export async function until(check, seconds = 30, every = 500) {
   for (const end = Date.now() + seconds * 1000; ;) {
     const value = await check()
     if (value || Date.now() > end) return value
-    await wait(500)
+    await wait(every)
   }
 }
 
-export async function startApp(command, env, args = []) {
+// `impatient`: reloads the page while it is still loading for the first time, as an early Ctrl+R does.
+export async function startApp(command, env, args = [], impatient = false) {
   const port = 47700 + Math.floor(Math.random() * 200)
   const debugPort = port + 300
   const base = `http://127.0.0.1:${port}`
@@ -20,10 +21,10 @@ export async function startApp(command, env, args = []) {
   const exited = new Promise(done => app.once('exit', done))
   const kill = () => app.exitCode === null && app.kill()
   try {
-    const who = await until(() => fetch(`${base}/api/qui`).then(response => response.json(), () => null), 60)
+    const who = await until(() => fetch(`${base}/api/qui`).then(response => response.json(), () => null), 60, impatient ? 5 : 500)
     assert.equal(who?.app, 'blocus', 'the app did not start its server')
     const targets = () => fetch(`http://127.0.0.1:${debugPort}/json/list`).then(response => response.json(), () => [])
-    const target = await until(async () => (await targets()).find(item => item.type === 'page' && item.url.startsWith(base)))
+    const target = await until(async () => (await targets()).find(item => item.type === 'page' && item.url.startsWith(base)), 30, impatient ? 5 : 500)
     assert.ok(target, 'no window shows the app')
     const socket = new WebSocket(target.webSocketDebuggerUrl)
     await new Promise((done, fail) => { socket.onopen = done; socket.onerror = fail })
@@ -33,7 +34,11 @@ export async function startApp(command, env, args = []) {
       const message = JSON.parse(event.data)
       pending.get(message.id)?.(message.result)
     }
-    const cdp = (method, params = {}) => new Promise(done => { pending.set(++id, done); socket.send(JSON.stringify({ id, method, params })) })
+    const cdp = (method, params = {}) => Promise.race([
+      new Promise(done => { pending.set(++id, done); socket.send(JSON.stringify({ id, method, params })) }),
+      new Promise((_, fail) => setTimeout(fail, 60_000, new Error(`the app stopped answering (${method})`)).unref()),
+    ])
+    if (impatient) await cdp('Page.reload')
     // undefined while the page is (re)loading
     const evaluate = async expression => (await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true }))?.result?.value
     const token = await until(() => evaluate('window.token'))

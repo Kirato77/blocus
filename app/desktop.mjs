@@ -221,7 +221,8 @@ async function start() {
     let crashes = 0
     window.webContents.on('render-process-gone', () => { if (!closing && ++crashes <= 3) setTimeout(() => window.reload(), 500) })
 
-    await window.loadURL(server.pageUrl)
+    // Reloaded before it had finished loading (an impatient Ctrl+R): the page is on its way all the same.
+    await window.loadURL(server.pageUrl).catch(error => { if (error.code !== 'ERR_ABORTED') throw error })
     watchUpdates(window)
   }
 }
