@@ -184,7 +184,8 @@
   }
 
   // Files picked on the phone. One the course already lists, or that a sheet cites, goes where they expect it.
-  async function addFiles(course, files) {
+  // `choose(name, paths)`: asks which place is meant when several files of the course have this name.
+  async function addFiles(course, files, choose = () => null) {
     const fold = text => text.normalize('NFC').toLowerCase()
     const expected = [...course.files, ...[...course.academy.concepts, ...course.academy.exercises].flatMap(item => item.sources)].map(file => file.path)
     const failures = []
@@ -192,7 +193,7 @@
       try {
         if (file.size > 100e6) throw new Failure(413, 'plus de 100 Mo')
         const known = [...new Set(expected.filter(path => fold(path.split('/').pop()) === fold(file.name)))]
-        await addFile(course.code, known.length === 1 ? known[0] : file.name, file)
+        await addFile(course.code, (known.length > 1 ? await choose(file.name, known) : known[0]) ?? file.name, file)
       } catch (error) { failures.push(`${file.name} : ${error.message}`) }
     }
     return failures
@@ -687,15 +688,15 @@
 
   // The picture of an exercise: the frames the student chose, else the ones found in the PDF, else the sheet's own text
   // (`drawSheet`, given by the page). `cuts: []` is the student's choice of that text.
-  async function statement(open, exercise, drawSheet, find = false) {
+  async function statement(open, exercise, drawSheet) {
     const { findStatement, fitFrame } = await pen()
-    if (exercise.cuts?.length && !find) {
+    if (exercise.cuts?.length) {
       const picture = await cutOut(open, exercise.cuts)
       if (picture) return picture
     }
     // The first source is where the exercise comes from; the others are about its theory, or its solution.
     const path = exercise.sources[0]?.path ?? ''
-    const wanted = extensionOf(path).toLowerCase() === '.pdf' && (find || exercise.cuts?.length !== 0)
+    const wanted = extensionOf(path).toLowerCase() === '.pdf' && exercise.cuts?.length !== 0
     const pdf = wanted ? await open(path) : null
     if (pdf) {
       try {

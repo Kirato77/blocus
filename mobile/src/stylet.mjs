@@ -352,6 +352,7 @@ export function startWorksheet({ ruling = 'quadrille', extra = 0 } = {}) {
         left = tall - height - 14
         addPage({ id, width: canvas.width * point, height }, paper.margin + left)
       }
+      if (canvas !== picture) canvas.width = 0
       for (let i = 0; i < extra + (left < tall / 2 ? 1 : 0); i++) addPage(null, paper.height - paper.margin)
     },
     finish() {

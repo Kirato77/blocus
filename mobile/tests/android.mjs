@@ -66,11 +66,12 @@ async function launch(tries = 3) {
 const kill = () => shell('am', 'force-stop', id)
 const text = () => page.evaluate('document.body.innerText')
 const sees = (wanted, seconds) => until(async () => (await text()).toLowerCase().includes(wanted.toLowerCase()), `« ${wanted} » is not on the screen`, seconds)
-const click = (label, within = 'document') => page.evaluate(`(() => {
+// A button can be away for a moment, while the page works.
+const click = (label, within = 'document') => until(() => page.evaluate(`(() => {
   const all = [...${within}.querySelectorAll('button, a, summary')].filter(item => item.checkVisibility())
   const found = all.find(item => item.textContent.trim() === ${JSON.stringify(label)}) ?? all.find(item => item.textContent.includes(${JSON.stringify(label)}))
-  if (!found) throw new Error('no button « ' + ${JSON.stringify(label)} + ' »')
-  found.scrollIntoView({ block: 'center' }); found.click() })()`)
+  if (!found) return false
+  found.scrollIntoView({ block: 'center' }); found.click(); return true })()`), `no button « ${label} »`, 10)
 const fill = (selector, value) => page.evaluate(`(() => { const field = document.querySelector(${JSON.stringify(selector)}); field.focus(); field.value = ${JSON.stringify(value)}; field.dispatchEvent(new Event('input', { bubbles: true })); field.dispatchEvent(new Event('change', { bubbles: true })) })()`)
 const give = (selector, name, content) => page.evaluate(`(() => { const files = new DataTransfer(); files.items.add(new File([Uint8Array.from(atob('${Buffer.from(content).toString('base64')}'), letter => letter.charCodeAt(0))], ${JSON.stringify(name)})); const input = document.querySelector(${JSON.stringify(selector)}); input.files = files.files; input.dispatchEvent(new Event('change')) })()`)
 const goTo = async (hash, wanted) => { await page.evaluate(`location.hash = ${JSON.stringify(hash)}; true`); await sees(wanted) }

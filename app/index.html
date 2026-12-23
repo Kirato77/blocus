@@ -1167,10 +1167,14 @@
             : h('span', {}, file.title)))))
     }
 
-    // On a phone only: the student brings the course's files in one by one.
+    // On a phone only: the student brings the course's files in.
     function addFilesButton(course) {
       const input = h('input', { type: 'file', multiple: true, hidden: true, onchange: async () => {
-        const failures = await mobile.addFiles(course, [...input.files])
+        const failures = await mobile.addFiles(course, [...input.files], async (name, paths) => {
+          const place = h('select', { 'aria-label': 'Emplacement' }, paths.map(path => h('option', { value: path }, path)))
+          return await modal([h('h2', {}, `Quel « ${name} » ?`), h('p', { class: 'muted small' }, 'Ce cours a plusieurs fichiers de ce nom. Tes fiches s’appuient sur leur emplacement.'),
+            place, dialogButtons('Ailleurs', 'Ranger ici')]) === 'ok' ? place.value : null
+        })
         input.value = ''
         delete localFiles[course.code]
         render()
@@ -3144,10 +3148,9 @@
       // The planner can be read again while another app is in front: always the sheet it holds now.
       const live = () => findCourse(course.code)?.academy.exercises.find(entry => entry.id === exercise.id) ?? exercise
       const keep = cuts => { live().cuts = cuts; if (!cuts) delete live().cuts; save() }
-      let find = false
       openPicture({
         title: exercise.title,
-        load: () => mobile.pen.withPdfs(course.code, open => mobile.pen.statement(open, live(), () => drawSheet(course, live()), find)),
+        load: () => mobile.pen.withPdfs(course.code, open => mobile.pen.statement(open, live(), () => drawSheet(course, live()))),
         tools: (picture, show) => {
           const cut = async () => {
             const paths = [...new Set([...exercise.sources, ...course.files].map(source => source.path).filter(path => /\.pdf$/i.test(path)))]
@@ -3227,7 +3230,7 @@
       const dialog = h('dialog', { class: 'ai-dialog', onclose: () => { closed = true; dialog.remove() } },
         h('div', { class: 'stack', style: 'gap: 12px', ...color(course) },
           h('div', { class: 'section-head' }, h('h2', {}, 'Exercices au stylet'), h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Fermer', onclick: () => dialog.close() }, '×')),
-          h('p', { class: 'muted small' }, 'Un PDF avec un énoncé par page et de la place pour écrire, à ouvrir dans Nebo, Goodnotes, Samsung Notes… Les solutions n’y sont pas.'),
+          h('p', { class: 'muted small' }, 'Un PDF avec un énoncé par page et de la place pour écrire, à ouvrir dans Nebo, Goodnotes, Samsung Notes… Blocus laisse les solutions de côté, mais jette un œil au PDF : un corrigé mis en page autrement peut lui échapper.'),
           h('label', { class: 'field-label' }, 'Lesquels', group),
           h('div', { class: 'check-list pen-list' }, exercises.map(entry => h('label', {}, boxes.get(entry), h('span', {}, inline(entry.title))))),
           h('div', { class: 'grid-form' }, h('label', { class: 'field-label' }, 'Papier', ruling), h('label', { class: 'field-label' }, 'Pages en plus', extra)),
