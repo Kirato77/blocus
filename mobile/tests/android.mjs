@@ -540,14 +540,17 @@ try {
     await shot(`22-tablette-${name}-pdf`)
     await click('Fermer')
   }
-  // One press puts the other app beside Blocus.
+  // One press puts the other app beside Blocus. On a tablet only: Android did not do it on a phone told to be as large as one.
   shell('wm', 'size', '2560x1600')
   await goTo('#/academy/ESSAI1/notion/arbre', 'Un arbre à cinq sommets')
-  await page.evaluate(`mobile.ai.app = { id: 'com.android.settings', label: 'Réglages' }; mobile.ai.open()`)
-  await until(() => page.evaluate('innerWidth < 700'), 'the AI app did not open beside Blocus')
-  await shot('23-cote-a-cote')
-  shell('am', 'force-stop', 'com.android.settings')
-  await until(() => page.evaluate('innerWidth > 1000'), 'Blocus did not get the whole screen back')
+  const [short] = shell('wm', 'size').match(/Physical size: (\d+)x(\d+)/).slice(1).map(Number).sort((a, b) => a - b)
+  if (short / (Number(shell('wm', 'density').match(/Physical density: (\d+)/)[1]) / 160) >= 600) {
+    await page.evaluate(`mobile.ai.app = { id: 'com.android.settings', label: 'Réglages' }; mobile.ai.open()`)
+    await until(() => page.evaluate('innerWidth < 700'), 'the AI app did not open beside Blocus')
+    await shot('23-cote-a-cote')
+    shell('am', 'force-stop', 'com.android.settings')
+    await until(() => page.evaluate('innerWidth > 1000'), 'Blocus did not get the whole screen back')
+  } else console.log('  this is a phone: the split screen is not checked')
   shell('wm', 'size', '1600x2560')
   await page.evaluate(`mobile.ai.app = { id: '', label: 'aucune' }; render(); true`)
   // Turned while a question is being typed: the list opens beside the sheet, the text stays.
