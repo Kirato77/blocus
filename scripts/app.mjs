@@ -1,5 +1,6 @@
 // Runs the packaged app for smoke.mjs and update-test.mjs, and drives its window through the DevTools protocol.
 import { spawn } from 'node:child_process'
+import { createServer } from 'node:net'
 import assert from 'node:assert/strict'
 
 export const wait = ms => new Promise(done => setTimeout(done, ms))
@@ -12,10 +13,14 @@ export async function until(check, seconds = 30, every = 500) {
   }
 }
 
+// A port that nothing uses, chosen by the system.
+export const freePort = () => new Promise((done, fail) => {
+  const server = createServer().once('error', fail).listen(0, '127.0.0.1', () => { const { port } = server.address(); server.close(() => done(port)) })
+})
+
 // `impatient`: reloads the page while it is still loading for the first time, as an early Ctrl+R does.
 export async function startApp(command, env, args = [], impatient = false) {
-  const port = 47700 + Math.floor(Math.random() * 200)
-  const debugPort = port + 300
+  const [port, debugPort] = await Promise.all([freePort(), freePort()])
   const base = `http://127.0.0.1:${port}`
   const app = spawn(command, [...args, `--remote-debugging-port=${debugPort}`], { env: { ...process.env, BLOCUS_PORT: String(port), ...env }, stdio: ['ignore', 'inherit', 'inherit'] })
   const exited = new Promise(done => app.once('exit', done))

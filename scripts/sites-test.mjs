@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, fileKey, withoutYear } from '../app/sites.mjs'
-import { startApp } from './app.mjs'
+import { freePort, startApp } from './app.mjs'
 import { pdf, recent, startSites } from './fake-sites.mjs'
 
 // ---------- Rules that need no browser ----------
@@ -56,7 +56,7 @@ async function startServer() {
   const chrome = ['google-chrome-stable', 'google-chrome', 'chromium', 'chromium-browser'].find(name => { try { return execFileSync('which', [name], { stdio: 'pipe' }) } catch { return false } })
   assert.ok(chrome, 'Chrome or Chromium is needed')
   writeFileSync(join(home, 'chrome'), `#!/bin/sh\nexec ${chrome} --headless=new --no-sandbox --ignore-certificate-errors "$@"\n`, { mode: 0o755 })
-  const port = 47000 + Math.floor(Math.random() * 500)
+  const port = await freePort()
   const base = `http://127.0.0.1:${port}`
   const server = spawn(process.execPath, [resolve(import.meta.dirname, '..', 'app', 'server.mjs')], { stdio: ['ignore', 'ignore', 'inherit'],
     env: { ...process.env, ...env, BLOCUS_PORT: port, BLOCUS_NO_BROWSER: '1', CHROME: join(home, 'chrome') } })
