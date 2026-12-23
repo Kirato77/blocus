@@ -173,9 +173,15 @@ try {
   step('the keyboard')
   // A real touch: only that brings the keyboard up.
   await page.evaluate('document.activeElement.blur(); document.querySelector(\'[data-key="sheet-title"]\').scrollIntoView({ block: "center" }); true')
-  await wait(500)
-  const spot = await page.evaluate('(() => { const box = document.querySelector(\'[data-key="sheet-title"]\').getBoundingClientRect(); return { x: (box.x + box.width / 2) / innerWidth, y: box.y + box.height / 2, scale: devicePixelRatio, tall: innerHeight } })()')
   const [wide, high] = shell('wm', 'size').match(/(\d+)x(\d+)/).slice(1).map(Number)
+  // The added picture has put the cursor back in the text: a keyboard may still be leaving, and the page growing again.
+  const measure = () => page.evaluate('(() => { const box = document.querySelector(\'[data-key="sheet-title"]\').getBoundingClientRect(); return { x: (box.x + box.width / 2) / innerWidth, y: box.y + box.height / 2, scale: devicePixelRatio, tall: innerHeight } })()')
+  const spot = await until(async () => {
+    const before = await measure()
+    await wait(500)
+    const now = await measure()
+    return JSON.stringify(before) === JSON.stringify(now) && now.tall * now.scale > high * 0.75 && now
+  }, 'the page never came to rest')
   shell('input', 'tap', String(Math.round(spot.x * wide)), String(Math.round(spot.y * spot.scale + Math.max(0, high - spot.tall * spot.scale) / 2)))
   await until(() => page.evaluate('document.documentElement.classList.contains("keyboard")'), 'the page did not make room for the keyboard')
   await shot('03-clavier')
