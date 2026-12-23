@@ -828,7 +828,7 @@ export function callDevice(address, message) {
 }
 
 // Addresses of this computer's own local networks where something listens on Blocus's port. Only when the student asks.
-async function neighbours() {
+export async function neighbours() {
   const virtual = /^(docker|br-|veth|virbr|vmnet|vboxnet|tailscale|zt|wg|tun|tap|utun|bridge|llw|awdl)|vethernet|virtualbox|vmware/i
   const mine = Object.entries(networkInterfaces()).filter(([name]) => !virtual.test(name)).flatMap(([, addresses]) => addresses)
     .filter(item => item.family === 'IPv4' && !item.internal && !item.address.startsWith('169.254.')).map(item => item.address)
@@ -840,14 +840,15 @@ async function neighbours() {
       const open = await new Promise(done => {
         const socket = connect({ host: address, port: devicePort })
         const end = value => { socket.destroy(); done(value) }
-        socket.setTimeout(700, () => end(false))
+        // Longer than the second that a system waits before it sends a lost packet again.
+        socket.setTimeout(1500, () => end(false))
         socket.once('connect', () => end(true))
         socket.once('error', () => end(false))
       })
       if (open) found.push(address)
     }
   }
-  await Promise.all(Array.from({ length: 128 }, next))
+  await Promise.all(Array.from({ length: 254 }, next))
   return found
 }
 

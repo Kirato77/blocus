@@ -168,7 +168,7 @@ try {
   await page.evaluate('document.querySelector("dialog input").value = "Un rectangle"; true')
   await shot('02-ajout-image')
   await click('Ajouter', 'document.querySelector("dialog")')
-  await until(() => page.evaluate('document.querySelector(".picture-field textarea").value === "Une phrase.\\n\\n![Un rectangle](Images/IMG 1.png)"'), 'the picture is not in the text')
+  await until(() => page.evaluate('/^Une phrase\\.\\n\\n!\\[Un rectangle\\]\\(Images\\/IMG 1 [0-9a-f]{6}\\.png\\)$/.test(document.querySelector(".picture-field textarea").value)'), 'the picture is not in the text')
 
   step('the keyboard')
   // A real touch: only that brings the keyboard up.
@@ -199,7 +199,7 @@ try {
   await until(() => page.evaluate('document.querySelector("figure img")?.naturalWidth === 2400'), 'the picture is not shown after a restart')
   await sees('Un rectangle')
   await shot('04-fiche')
-  assert.match(files(), /TEST101\/Images\/IMG 1\.png/)
+  assert.match(files(), /TEST101\/Images\/IMG 1 [0-9a-f]{6}\.png/)
 
   step('picture in full, and the back button')
   await page.evaluate('document.querySelector("figure a").click(); true')

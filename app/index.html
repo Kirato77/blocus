@@ -698,6 +698,8 @@
         if (a.time < b.merged || b.time < a.merged) return newer(a, b)
         return [a.value, b.value].sort().join('\n\n— Sur l’autre appareil —\n\n')
       },
+      // The same sheet corrected on both devices the same day.
+      erreur: (a, b) => ({ ...a.value, text: settleRecord['champ/notes']({ ...a, value: a.value.text }, { ...b, value: b.value.text }) }),
     }
     const newer = (a, b) => a.time === b.time ? fuller(a.value, b.value) : (a.time > b.time ? a : b).value
 
@@ -928,6 +930,8 @@
       const merged = mergePlanners(data, normalize(planner))
       const changes = describeChanges(before, textsOf(merged))
       if (changes) {
+        // The first time, two planners that never met are joined: a copy of this one is kept before.
+        if (!link.met) replacing = true
         adopt(merged)
         for (const code of Object.keys(localFiles)) delete localFiles[code]
       } else {
@@ -935,6 +939,7 @@
         Object.assign(data.settings, { merged: merged.settings.merged, stamps: merged.settings.stamps })
         for (const course of merged.courses) findCourse(course.code).stamps = course.stamps
       }
+      if (!link.met) setLink({ ...link, met: true })
       save()
       if (!changes) return
       render()
@@ -3123,7 +3128,9 @@
           URL.revokeObjectURL(preview)
           if (answer !== 'ok') continue
           const name = file.name.replace(/\.[^.]*$/, '').replace(/[^\p{L}\p{N}_-]+/gu, ' ').trim().slice(0, 60).trim() || 'image'
-          const path = await sendPicture(course.code, `Images/${name}.${type}`, content)
+          // Two devices can both have their own « image.png »: the name says which one it is.
+          const mark = hex(await crypto.subtle.digest('SHA-256', await content.arrayBuffer())).slice(0, 6)
+          const path = await sendPicture(course.code, `Images/${name} ${mark}.${type}`, content)
           const before = field.value.slice(0, start).trimEnd()
           const after = field.value.slice(end).replace(/^\s*\n|^ +/, '')
           const line = `${before && '\n\n'}![${caption.value.trim()}](${path})`

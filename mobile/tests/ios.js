@@ -94,7 +94,7 @@
       document.querySelector('dialog input').value = 'Un rectangle'
       await shot('02-ajout-image')
       click('Ajouter', document.querySelector('dialog'))
-      await until(() => document.querySelector('.picture-field textarea').value === 'Une phrase.\n\n![Un rectangle](Images/IMG 1.png)', 'the picture is not in the text')
+      await until(() => /^Une phrase\.\n\n!\[Un rectangle\]\(Images\/IMG 1 [0-9a-f]{6}\.png\)$/.test(document.querySelector('.picture-field textarea').value), 'the picture is not in the text')
       // The app is killed right after: only the usual delayed save writes this.
       fill('[data-key="sheet-title"]', 'Notion gardée')
       await until(() => document.querySelector('#save-state').textContent === 'Enregistré', 'nothing says that it is saved')

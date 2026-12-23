@@ -40,7 +40,8 @@ export async function device({ planner = null, files = {}, mobile = null, call =
       modal = () => answer
     } }`, {
     window, localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)), removeItem: key => storage.delete(key) }, Response,
-    async fetch(path, { method = 'GET', body } = {}) {
+    async fetch(path, { method = 'GET', body, headers } = {}) {
+      if (headers?.['x-blocus-remplace']) disk.replaced = (disk.replaced ?? 0) + 1
       const url = new URL(path, 'http://x')
       if (url.pathname === '/api/appareil') return call(url.searchParams.get('adresse'), body)
       if (url.pathname === '/api/fichier') { const content = disk.files.get(`${url.searchParams.get('code')}/${url.searchParams.get('path')}`); return content ? new Response(content) : new Response('', { status: 404 }) }

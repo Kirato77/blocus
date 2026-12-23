@@ -45,6 +45,7 @@ assert.equal(titles(tablet), 'Fiche a,Fiche b')
 assert.deepEqual(tablet.disk.files.get('UN/Images/arbre.png'), picture, 'the picture of a sheet did not follow')
 assert.equal(tablet.disk.files.has('UN/cours.pdf'), false, 'a large file was copied without asking')
 assert.match(pc.page.state, /^à jour/)
+assert.deepEqual([pc.disk.replaced, tablet.disk.replaced], [undefined, 1], 'the planner of each device must be copied before the first merge that changes it, and only then')
 
 // Work on each side: both have it all.
 course(tablet).academyState.a = { status: 'compris', interval: 2, first: '2029-12-01', seen: '2029-12-01', next: '2029-12-03' }
@@ -65,6 +66,14 @@ assert.ok(JSON.stringify(tablet.disk.planner).includes('Du PC'), 'what came in w
 const before = [wire.length, course(pc), course(tablet)]
 await pc.page.syncOnce()
 assert.deepEqual([wire.length - before[0], course(pc) === before[1], course(tablet) === before[2]], [1, true, true])
+
+// The same sheet corrected on both devices the same day: both corrections stay.
+for (const [item, text] of [[pc, 'Signe oublié.'], [tablet, 'Hypothèse oubliée.']]) {
+  course(item).errors.push({ sheet: 'a', date: '2029-12-05', text })
+  item.page.save()
+}
+await agree()
+assert.match(course(pc).errors[0].text, /Hypothèse oubliée[^]*Signe oublié/)
 
 // The files of the courses, when they are asked for, both ways, in pieces.
 const notes = Buffer.alloc(1_600_000, 'mes notes')
