@@ -101,9 +101,11 @@ const fake = createServer({ key: readFileSync(join(certificates, 'key.pem')), ce
 })
 
 try {
-  adb('root')
-  await wait(3000)
-  adb('wait-for-device')
+  // A new emulator can drop the connection just after its start, and does so when it changes user.
+  await until(() => {
+    spawnSync('adb', ['root'])
+    return spawnSync('adb', ['wait-for-device', 'shell', 'id', '-u'], { encoding: 'utf8', timeout: 20_000 }).stdout.trim() === '0'
+  }, 'the emulator does not answer as root', 120)
   shell('cmd', 'uimode', 'night', 'no')
   spawnSync('adb', ['uninstall', id])
   shell('rm', '-f', '/data/local/tmp/webview-command-line')
