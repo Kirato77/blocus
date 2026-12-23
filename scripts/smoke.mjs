@@ -93,11 +93,13 @@ try {
   assert.ok(await until(() => evaluate('ui.editing === null'), 5), 'the click that ends a change was lost')
 
   // Whatever a file holds, every page still opens: wrong types, impossible dates, a dangerous address.
-  const damaged = await evaluate(`(() => {
+  // One value at a time: 3 400 pages are drawn, more than a slow Mac does before the app counts as stuck.
+  const damaged = []
+  for (const wrong of [null, 0, 'x', true, [], {}, [null], '2026-02-31', '0002-01-01', '2999-01-01']) damaged.push(...await evaluate(`(() => {
     const kept = data
     // Chromium ignores every change of address for a while after 200 in 10 seconds: these pages do not count as visits.
     history.pushState = history.replaceState = () => {}
-    const bad = [null, 0, 'x', true, [], {}, [null], '2026-02-31', '0002-01-01', '2999-01-01']
+    const value = ${JSON.stringify(wrong)}
     const state = { status: 'compris', interval: 2, next: '2030-01-01', seen: '2030-01-01', first: '2030-01-01', reviews: ['2030-01-01'] }
     const problems = []
     const open = (name, course, settings = {}) => {
@@ -109,17 +111,15 @@ try {
     }
     const cut = { path: 'a.pdf', page: 1, x: 0, y: 0.5, w: 1, h: 0.25 }
     const cutsOf = (name, cuts) => { open(name, { academy: { concepts: [], exercises: [{ id: 'e', title: 'E', cuts }] } }); return data.courses[0].academy.exercises[0].cuts }
-    for (const value of bad) {
-      const name = JSON.stringify(value)
-      for (const key of ['title', 'hue', 'exams', 'links', 'files', 'pages', 'tasks', 'academy', 'academyState', 'planned', 'notes']) open(key + ' ' + name, { [key]: value })
-      for (const key of ['date', 'time', 'kind']) open('exam ' + key + ' ' + name, { exams: [{ date: '2030-01-05', [key]: value }] })
-      for (const key of Object.keys(state)) open('state ' + key + ' ' + name, { academyState: { a: { ...state, [key]: value } } })
-      open('state ' + name, { academyState: { a: value } })
-      for (const key of ['daysOff', 'minutesConcept', 'maxHours', 'sites', 'title']) open('setting ' + key + ' ' + name, {}, { [key]: value })
-      open('day off ' + name, {}, { daysOff: [value] })
-      for (const key of Object.keys(cut)) if (cutsOf('cut ' + key + ' ' + name, [{ ...cut, [key]: value }])?.some(item => typeof item[key] !== typeof cut[key])) problems.push('cut ' + key + ' ' + name + ' kept')
-      cutsOf('cuts ' + name, value)
-    }
+    const name = JSON.stringify(value)
+    for (const key of ['title', 'hue', 'exams', 'links', 'files', 'pages', 'tasks', 'academy', 'academyState', 'planned', 'notes']) open(key + ' ' + name, { [key]: value })
+    for (const key of ['date', 'time', 'kind']) open('exam ' + key + ' ' + name, { exams: [{ date: '2030-01-05', [key]: value }] })
+    for (const key of Object.keys(state)) open('state ' + key + ' ' + name, { academyState: { a: { ...state, [key]: value } } })
+    open('state ' + name, { academyState: { a: value } })
+    for (const key of ['daysOff', 'minutesConcept', 'maxHours', 'sites', 'title']) open('setting ' + key + ' ' + name, {}, { [key]: value })
+    open('day off ' + name, {}, { daysOff: [value] })
+    for (const key of Object.keys(cut)) if (cutsOf('cut ' + key + ' ' + name, [{ ...cut, [key]: value }])?.some(item => typeof item[key] !== typeof cut[key])) problems.push('cut ' + key + ' ' + name + ' kept')
+    cutsOf('cuts ' + name, value)
     if (JSON.stringify([cutsOf('good cut', [cut]), cutsOf('no cut', [])]) !== JSON.stringify([[cut], []])) problems.push('a good cut is lost')
     open('link', { links: [{ label: 'x', url: 'javascript:alert(1)' }] })
     Object.assign(ui, { view: 'courses', editing: null })
@@ -131,7 +131,7 @@ try {
     Object.assign(ui, { view: 'courses', course: data.courses[0].code, academyItem: null })
     render()
     return problems
-  })()`)
+  })()`))
   assert.deepEqual(damaged, [], 'damaged data breaks a page')
 
   // The course's files follow its code. A PDF opens in a window of its own.

@@ -30,7 +30,8 @@ if (process.argv[3]) {
   for (const end = Date.now() + 60_000; !pc.page.data.courses.some(course => course.tasks.some(task => task.text === process.argv[3]));) {
     assert.ok(Date.now() < end, `« ${process.argv[3]} » never came`)
     await new Promise(done => setTimeout(done, 1000))
-    await pc.page.syncOnce()
+    // The phone's test can end, and its app close, as soon as this computer has it all.
+    await pc.page.syncOnce().catch(() => {})
   }
   console.log(`« ${process.argv[3]} » came`)
 }
