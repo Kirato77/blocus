@@ -135,7 +135,6 @@ try {
   assert.ok(pdf, 'a course PDF did not open in a window')
 
   // The app reads a PDF for the AI by itself; what is no PDF is refused before the AI starts.
-  await api('PUT', '/api/donnees', { ...await api('GET', '/api/donnees'), courses: [{ ...course, code: 'TEST102' }] }, { 'x-blocus-rev': String((await api('GET', '/api/donnees')).rev) })
   writeFileSync(join(folder, 'TEST102', 'slides.pdf'), slides())
   const read = path => app.request('POST', '/api/ia', { tool: 'claude', system: '', prompt: 'Question', code: 'TEST102', sources: [{ path }], strict: true })
   const slidesAnswer = await read('slides.pdf')
