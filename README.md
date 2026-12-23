@@ -3,7 +3,7 @@
 [![CI](https://github.com/Kirato77/blocus/actions/workflows/ci.yml/badge.svg)](https://github.com/Kirato77/blocus/actions/workflows/ci.yml)
 [![Licence MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 
-Planificateur de blocus qui tourne sur ton PC et sur ton téléphone, même hors ligne. Il réunit :
+Planificateur de blocus qui tourne sur ton PC, ton téléphone et ta tablette, même hors ligne. Il réunit :
 - tes examens et ce qu'il faut voir chaque jour ;
 - des fiches de révision avec quiz ;
 - les fichiers de tes cours et les anciens examens, cherchés en ligne et rangés au même endroit ;
@@ -22,10 +22,10 @@ Prends la dernière version dans [Releases](https://github.com/Kirato77/blocus/r
 | Windows 10 et 11 (64 bits) | `blocus-windows-x64-setup.exe` |
 | macOS 13 et plus récent (Apple Silicon et Intel) | `blocus-macos-universal.dmg` |
 | Linux 64 bits (Ubuntu, Debian, Fedora, Arch…) | `blocus-linux-x64.AppImage` |
-| Android 8 et plus récent | `blocus-android.apk` (voir [Téléphone](#téléphone)) |
-| iPhone et iPad, iOS 17.5 et plus récent | `blocus-ios.ipa` (voir [Téléphone](#téléphone)) |
+| Android 8 et plus récent | `blocus-android.apk` (voir [Téléphone et tablette](#téléphone-et-tablette)) |
+| iPhone et iPad, iOS 17.5 et plus récent | `blocus-ios.ipa` (voir [Téléphone et tablette](#téléphone-et-tablette)) |
 
-Les deux fichiers pour téléphone arrivent un peu après les autres sur une nouvelle version, et peuvent y manquer.
+Les deux fichiers pour téléphone et tablette arrivent un peu après les autres sur une nouvelle version, et peuvent y manquer.
 
 ### Windows
 
@@ -110,15 +110,16 @@ Tape une légende si tu veux, puis « Ajouter ». L'image se range dans le dossi
 - Une photo est réduite à 2400 pixels et perd ses informations cachées, dont l'endroit où elle a été prise. Un GIF ou un SVG est gardé tel quel.
 - « Exporter » et « Exporter les fiches » emportent les images de tes fiches. « Partager mon programme » ne les contient jamais.
 
-## Téléphone
+## Téléphone et tablette
 
-La même app que sur l'ordinateur, sur Android et iPhone. Elle démarre vide.
+La même app que sur l'ordinateur, sur Android, iPhone et iPad. Elle démarre vide. Sur une tablette, la liste des cours ou des fiches reste à côté de la page dès qu'il y a la place, et l'app suit l'écran quand tu le tournes ou que tu le partages en deux.
 
 ### Android
 
-1. Télécharge `blocus-android.apk` sur ton téléphone, puis ouvre-le.
+1. Télécharge `blocus-android.apk` sur ton téléphone ou ta tablette, puis ouvre-le.
 2. Android demande d'autoriser ton navigateur (ou ton gestionnaire de fichiers) à « installer des applications inconnues » : accepte, puis reviens en arrière. Tu peux retirer cette autorisation ensuite.
 3. Play Protect peut proposer d'analyser l'app ou prévenir qu'il ne la connaît pas : elle ne passe pas par le Play Store.
+4. Sur un Samsung Galaxy, le « Bloqueur automatique » peut refuser l'installation : désactive-le le temps d'installer (Paramètres → Sécurité et confidentialité → Bloqueur automatique), puis réactive-le.
 
 Pour une nouvelle version, installe le nouvel APK par-dessus l'ancien : tes données restent. Si Android refuse (« conflit avec un package »), n'efface pas l'ancienne app avant d'avoir exporté tes données.
 
@@ -130,25 +131,25 @@ Apple n'autorise pas l'installation directe. `blocus-ios.ipa` n'est pas signé :
 - Avec un identifiant gratuit, trois apps installées de cette façon au plus.
 - L'app peut aussi se lancer dans LiveContainer. La clé API peut alors être refusée par le trousseau : Blocus te le dit, et tout le reste fonctionne.
 
-### De l'ordinateur au téléphone, et retour
+### D'un appareil à l'autre, et retour
 
-**Le téléphone et l'ordinateur ne se synchronisent pas.** Pour passer de l'un à l'autre :
-1. sur le premier, Réglages → Exporter ;
+**Tes appareils ne se synchronisent pas entre eux.** Pour passer de l'un à l'autre :
+1. sur le premier, Réglages → Exporter (en 0.6.0 ou plus récent : avant, les images n'étaient pas dans le fichier) ;
 2. envoie-toi le fichier (Drive, e-mail, câble…) ;
 3. sur le second, Réglages → Importer. Fiches, progression, tâches, notes et images des fiches arrivent, et **remplacent** ce qu'il y avait.
 
-Les PDF et les autres fichiers du cours ne sont pas dans l'export. Un ordinateur en 0.4.0 ou 0.5.0 lit aussi ce fichier, mais sans les images.
+Les PDF et les autres fichiers du cours ne sont pas dans l'export : « Tout télécharger », sur la page de chaque cours, reprend ceux qui viennent du web, et « Ajouter un fichier » sert pour les autres. Un ordinateur en 0.4.0 ou 0.5.0 lit aussi ce fichier, mais sans les images.
 
-### Ce qui change sur un téléphone
+### Ce qui change sur un téléphone ou une tablette
 
 - **Moodle et sites de partage** : la connexion se fait dans une page de l'app, que tu fermes avec « Terminé ». Certains comptes (Google, par exemple) refusent de se connecter dans une app : dans ce cas, télécharge le fichier avec ton navigateur, puis ajoute-le au cours avec « Ajouter un fichier ». S'il porte le nom d'un fichier cité par tes fiches, les liens vers ses pages marchent.
 - **Fichiers** : les PDF (à la page citée), images et textes s'ouvrent dans Blocus ; un Word, un PowerPoint ou un son, dans une autre app.
-- **Exports et agenda** passent par le menu de partage du téléphone.
-- **Sauvegardes** : une par heure d'utilisation, comme sur l'ordinateur. Tu les retrouves dans Réglages → Sur ce téléphone.
+- **Exports et agenda** passent par le menu de partage de l'appareil.
+- **Sauvegardes** : une par heure d'utilisation, comme sur l'ordinateur. Tu les retrouves dans Réglages → Sur cet appareil.
 - **Désinstaller l'app efface tes données** : exporte-les avant.
-- **Mises à jour** : l'app ne vérifie pas s'il existe une nouvelle version. Regarde de temps en temps la page Releases.
+- **Mises à jour** : l'app te prévient quand une nouvelle version est sortie, et tu l'installes toi-même.
 
-### IA sur un téléphone
+### IA sur un téléphone ou une tablette
 
 - **Sans rien configurer** : chaque bouton IA prépare la question, avec le texte de la fiche et les fichiers du cours concernés, et l'envoie à ton app Claude, ChatGPT ou autre par le menu de partage. Elle répond avec le compte que tu as déjà. La question est aussi copiée, au cas où l'app s'ouvrirait sans elle.
 - **Avec ta propre clé API Claude (facultatif)** : les réponses arrivent dans Blocus, avec le texte de tes slides et les pages citées. Réglages → Intelligence artificielle.
@@ -198,7 +199,7 @@ Une IA peut se tromper : vérifie ses réponses dans tes cours.
 - **Connexions sortantes**, et rien d'autre :
   - les plateformes et les sites de cours que tu ajoutes, quand tu cherches ou télécharges des fichiers ;
   - l'IA, quand tu cliques sur un bouton IA (sur un téléphone avec ta clé API : `api.anthropic.com`, et rien d'autre) ;
-  - GitHub, pour les mises à jour (sur un ordinateur seulement). Blocus n'y envoie rien qui t'identifie, pas même un identifiant d'installation. GitHub voit seulement ton adresse IP, comme pour n'importe quel téléchargement.
+  - GitHub, pour les mises à jour. Blocus n'y envoie rien qui t'identifie, pas même un identifiant d'installation. GitHub voit seulement ton adresse IP, comme pour n'importe quel téléchargement.
 - **Tes connexions** à Moodle et aux sites de partage restent dans un navigateur à part (sur un ordinateur) ou dans l'app (sur un téléphone). Blocus ne voit jamais ton mot de passe.
 - **Sur un téléphone**, tout est dans l'espace privé de l'app. L'app ne demande aucune autorisation d'accès à tes photos ni à tes fichiers : tu choisis chaque image toi-même. Sur iPhone, elle demande l'appareil photo la première fois que tu prends une photo.
 - **Fiches Academy** : celles faites à partir de slides réservées aux inscrits ne sont jamais incluses dans « Partager mon programme ». Elles ne partent qu'avec « Exporter les fiches », si tu le choisis.

@@ -10,7 +10,7 @@ const server = await import('../app/server.mjs')
 
 const nothing = () => new Proxy(() => {}, { get: (_, name) => name === 'then' ? undefined : nothing(), apply: () => nothing() })
 const viewport = { width: 390, height: 844, scale: 1, addEventListener() {} }
-const window = { fetch() {}, visualViewport: viewport, Capacitor: { getPlatform: () => 'android' },
+const window = { fetch() {}, addEventListener() {}, visualViewport: viewport, Capacitor: { getPlatform: () => 'android' },
   capacitorExports: { registerPlugin: () => new Proxy({}, { get: () => async () => ({}) }), SystemBars: { setStyle: async () => {} } } }
 vm.runInNewContext(readFileSync(join(import.meta.dirname, 'src', 'blocus.js'), 'utf8'), { window, URL, Set, Map, setTimeout,
   document: { documentElement: { dataset: {} }, addEventListener() {} }, MutationObserver: class { observe() {} } })

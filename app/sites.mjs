@@ -153,7 +153,7 @@ async function findOnMoodle(url, courseId, web, { known, seen, add, scanned }) {
 // ---------- Sites where students share documents ----------
 
 // An address that leads to a login page. Not WordPress's own: that one is for the site's author.
-const loginLink = /(^|[/._?&=-])(?<!wp-)(log-?in|sign-?in|connexion|sso|saml|shibboleth|auth|inloggen|aanmelden|anmelden)([/._?&=-]|$)/i
+export const loginLink = /(^|[/._?&=-])(?<!wp-)(log-?in|sign-?in|connexion|sso|saml|shibboleth|auth|inloggen|aanmelden|anmelden)([/._?&=-]|$)/i
 // « /documents/12/pdf »: the file's type stands where its name would be.
 const bareType = /\/[^/]*\d[^/]*\/(pdf|zip|docx?|pptx?|xlsx?|od[tps])$/i
 

@@ -59,7 +59,7 @@
   const urlOf = path => window.Capacitor.convertFileSrc(uriOf(path))
   const readBytes = async path => {
     const response = await network(urlOf(path))
-    if (!response.ok) throw new Failure(404, 'Fichier absent de ton téléphone.')
+    if (!response.ok) throw new Failure(404, 'Fichier absent de ton appareil.')
     return new Uint8Array(await response.arrayBuffer())
   }
   const base64 = blob => new Promise((done, fail) => {
@@ -233,6 +233,10 @@
     return async (action, ...args) => {
       const value = await attempt(action, args)
       if (!value?.login) return value
+      // Straight to the login page, when this one only has a link to it.
+      const { loginLink } = await sites()
+      const page = await evaluate(`document.querySelector('input[type=password]') ? null : [...document.querySelectorAll('a[href]')].find(link => link.protocol === 'https:' && ${loginLink}.test(link.getAttribute('href')))?.href ?? null`)
+      if (page) await loadSite(page).catch(() => loadSite(href))
       await Natif.showSite({ host })
       if (await evaluate('location.origin') !== origin) await loadSite(href)
       const again = await attempt(action, args)
@@ -415,7 +419,7 @@
 
   // iOS answers nothing at all when there is no key.
   const readKey = async () => (await Natif.getKey())?.value ?? null
-  const unsafe = error => new Failure(500, `Ton téléphone n’a pas pu ranger la clé en lieu sûr (${ios ? 'trousseau iOS' : 'Android Keystore'} : ${error.message}). Elle n’est enregistrée nulle part.${ios ? ' Cela peut arriver dans LiveContainer.' : ''}`)
+  const unsafe = error => new Failure(500, `Ton appareil n’a pas pu ranger la clé en lieu sûr (${ios ? 'trousseau iOS' : 'Android Keystore'} : ${error.message}). Elle n’est enregistrée nulle part.${ios ? ' Cela peut arriver dans LiveContainer.' : ''}`)
   async function saveKey(value) {
     const key = value.trim()
     if (!/^sk-ant-[\w-]{20,}$/.test(key)) throw new Failure(400, 'Une clé API Claude commence par « sk-ant- ».')
@@ -547,7 +551,7 @@
   const routes = {
     'GET /api/etat': async () => {
       rootUri ??= (await Filesystem.getUri({ path: root, directory: PRIVATE })).uri.replace(/\/$/, '')
-      return { root: 'Ce téléphone' }
+      return { root: 'Cet appareil' }
     },
     'GET /api/ia': aiStatus,
     'GET /api/donnees': () => inTurn(readData),
@@ -619,7 +623,7 @@
   async function open(code, relative, page) {
     let path
     try { path = `${courseFolder(code)}/${readPath(relative)}` } catch { return }
-    if (!await info(path)) return inform('Fichier absent', 'Ce fichier n’est pas sur ton téléphone. Sur la page du cours : « Tout télécharger » ou « Ajouter un fichier ».')
+    if (!await info(path)) return inform('Fichier absent', 'Ce fichier n’est pas sur ton appareil. Sur la page du cours : « Tout télécharger » ou « Ajouter un fichier ».')
     const extension = extensionOf(relative).toLowerCase()
     const kind = extension === '.pdf' ? 'pdf' : pictureTypes[extension] ? 'image' : textExtensions.includes(extension) ? 'texte' : null
     if (!kind) return Natif.open({ path }).catch(() => share({ files: [uriOf(path)] })).catch(error => inform('Impossible d’ouvrir ce fichier', error.message))
@@ -648,14 +652,16 @@
   async function showPdf(path, content, count, start) {
     const pdf = await openPdf(path)
     const first = (await pdf.getPage(1)).getViewport({ scale: 1 })
+    const shape = (holder, { width, height }) => { holder.style.aspectRatio = `${width} / ${height}`; holder.style.setProperty('--ratio', width / height) }
     const draw = async (holder, number) => {
       if (holder.firstChild) return
       const canvas = element('canvas')
       holder.append(canvas)
       const page = await pdf.getPage(number)
       const size = page.getViewport({ scale: 1 })
-      holder.style.aspectRatio = `${size.width} / ${size.height}`
-      const viewport = page.getViewport({ scale: Math.min(holder.clientWidth * Math.min(devicePixelRatio, 3), 2000) / size.width })
+      shape(holder, size)
+      // Limit: 2600 pixels wide, a tablet's own width, so as not to fill the memory.
+      const viewport = page.getViewport({ scale: Math.min(holder.clientWidth * Math.min(devicePixelRatio, 3), 2600) / size.width })
       Object.assign(canvas, { width: viewport.width, height: viewport.height })
       await page.render({ canvas, viewport }).promise
       holder.dataset.drawn = 'true'
@@ -669,21 +675,32 @@
     const pages = Array.from({ length: pdf.numPages }, (_, index) => {
       const holder = element('div', { className: 'page' })
       holder.dataset.page = index + 1
-      holder.style.aspectRatio = `${first.width} / ${first.height}`
+      shape(holder, first)
       return holder
     })
     content.append(...pages)
+    let current = Math.min(start || 1, pages.length)
     const show = () => {
+      // Turned on its side: the same page stays in sight, drawn again for its new width.
+      if (content.clientWidth !== wide) return
       const line = content.getBoundingClientRect().top + 60
-      count.textContent = `${(pages.findLastIndex(page => page.getBoundingClientRect().top <= line) + 1) || 1} / ${pages.length}`
+      current = (pages.findLastIndex(page => page.getBoundingClientRect().top <= line) + 1) || 1
+      count.textContent = `${current} / ${pages.length}`
     }
+    let wide = content.clientWidth
+    const turned = new ResizeObserver(() => {
+      if (content.clientWidth === wide) return
+      pages[current - 1].scrollIntoView()
+      wide = content.clientWidth
+      for (const holder of pages) if (holder.firstChild) { holder.replaceChildren(); seen.unobserve(holder); seen.observe(holder) }
+    })
+    turned.observe(content)
     content.addEventListener('scroll', show)
-    const wanted = Math.min(start || 1, pages.length)
-    pages[wanted - 1].scrollIntoView()
+    pages[current - 1].scrollIntoView()
     // A short file fits on the screen and does not scroll.
-    count.textContent = `${wanted} / ${pages.length}`
+    count.textContent = `${current} / ${pages.length}`
     pages.forEach(page => seen.observe(page))
-    return () => { seen.disconnect(); pdf.loadingTask.destroy() }
+    return () => { seen.disconnect(); turned.disconnect(); pdf.loadingTask.destroy() }
   }
 
   document.addEventListener('click', event => {
@@ -730,6 +747,19 @@
 
   // No « quit » on a phone: what is not saved yet goes to disk as soon as the app leaves the screen.
   App.addListener('pause', () => window.blocusBeforeQuit?.())
+  // No store updates an app installed by hand: it says so when a new version is out, once its file is there.
+  let looked = 0
+  const lookForUpdate = async () => {
+    if (Date.now() - looked < 12 * 3600e3) return
+    looked = Date.now()
+    const release = await network('https://api.github.com/repos/Kirato77/blocus/releases/latest').then(response => response.ok ? response.json() : null, () => null)
+    if (!release) { looked = 0; return }
+    const { version } = await App.getInfo()
+    const next = release.tag_name.replace(/^v/, '')
+    if (next.localeCompare(version, undefined, { numeric: true }) > 0 && release.assets.some(file => file.name === (ios ? 'blocus-ios.ipa' : 'blocus-android.apk'))) window.blocusUpdate(next)
+  }
+  window.addEventListener('load', lookForUpdate)
+  App.addListener('resume', lookForUpdate)
   // Android's back button: closes what is open, then goes back, then leaves.
   App.addListener('backButton', ({ canGoBack }) => {
     const dialog = [...document.querySelectorAll('dialog[open]')].at(-1)
@@ -741,7 +771,7 @@
   const bars = () => SystemBars.setStyle({ style: { dark: 'DARK', light: 'LIGHT' }[document.documentElement.dataset.theme] ?? 'DEFAULT' }).catch(() => {})
   new MutationObserver(bars).observe(document.documentElement, { attributeFilter: ['data-theme'] })
   bars()
-  // The menu at the bottom gives its place to the keyboard.
+  // The menu at the bottom gives its place to the keyboard. Only while a field is typed in: half a screen is not a keyboard.
   const screen = window.visualViewport
   let tallest = 0
   let width = 0
@@ -749,7 +779,7 @@
     if (screen.width * screen.scale !== width) { width = screen.width * screen.scale; tallest = 0 }
     const height = screen.height * screen.scale
     tallest = Math.max(tallest, height)
-    document.documentElement.classList.toggle('keyboard', height < tallest * 0.75)
+    document.documentElement.classList.toggle('keyboard', height < tallest * 0.75 && Boolean(document.activeElement?.matches('input, textarea, select')))
   })
   tallest = screen.height
   width = screen.width

@@ -21,7 +21,7 @@ const policy = [
   "img-src 'self' data: blob:",
   "font-src 'self' data: blob:",
   "worker-src 'self' blob:",
-  "connect-src 'self' https://api.anthropic.com",
+  "connect-src 'self' https://api.anthropic.com https://api.github.com",
   "form-action 'none'",
   "base-uri 'none'",
 ].join('; ')

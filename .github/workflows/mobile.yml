@@ -205,6 +205,10 @@ jobs:
     if: needs.check.outputs.build
     runs-on: macos-26
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [iPhone, iPad]
     steps:
       - *checkout
       - *node
@@ -213,7 +217,7 @@ jobs:
         working-directory: mobile
       - name: Build for the simulator while it starts
         run: |
-          phone="$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPhone"))] | last | .udid')"
+          phone="$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("${{ matrix.device }}"))] | last | .udid')"
           xcrun simctl boot "$phone"
           xcodebuild build -quiet \
             -project mobile/ios/App/App.xcodeproj -scheme App -configuration Release \
@@ -224,7 +228,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: ios-screenshots
+          name: ${{ matrix.device }}-screenshots
           path: mobile/tests/ecrans
           if-no-files-found: ignore
 
@@ -255,7 +259,7 @@ jobs:
             [ -e "$file" ] || continue
             if grep -qxF "$file" <<< "$present"; then continue; fi
             gh release upload "$TAG" "$file"
-            notes+="$(printf '\n\n- **%s** : `%s` (voir [Téléphone](https://github.com/%s#téléphone)). SHA-256 : `%s`' \
-              "$([ "$file" = blocus-ios.ipa ] && echo iPhone || echo Android)" "$file" "$GITHUB_REPOSITORY" "$(sha256sum "$file" | cut -d' ' -f1)")"
+            notes+="$(printf '\n\n- **%s** : `%s` (voir [Téléphone et tablette](https://github.com/%s#téléphone-et-tablette)). SHA-256 : `%s`' \
+              "$([ "$file" = blocus-ios.ipa ] && echo 'iPhone et iPad' || echo 'Android, téléphone et tablette')" "$file" "$GITHUB_REPOSITORY" "$(sha256sum "$file" | cut -d' ' -f1)")"
           done
           gh release edit "$TAG" --notes "$notes"

@@ -76,6 +76,8 @@ execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days
 const fake = createServer({ key: readFileSync(join(certificates, 'key.pem')), cert: readFileSync(join(certificates, 'cert.pem')) }, async (request, response) => {
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*, x-api-key, anthropic-version, content-type, anthropic-dangerous-direct-browser-access' }
   if (request.method === 'OPTIONS') return response.writeHead(200, cors).end()
+  // GitHub, asked for the latest version.
+  if (request.method === 'GET') return response.writeHead(200, { ...cors, 'content-type': 'application/json' }).end(JSON.stringify({ tag_name: 'v99.0.0', assets: [{ name: 'blocus-android.apk' }] }))
   let body = ''
   for await (const chunk of request) body += chunk
   asked.push({ headers: request.headers, body: JSON.parse(body) })
@@ -227,7 +229,7 @@ try {
   assert.ok(!(await text()).includes('ne peut pas être lue'), 'no key yet, but an error about it')
   await fill('input[type="password"]', key)
   await click('Enregistrer la clé')
-  await sees('Clé enregistrée sur ce téléphone.')
+  await sees('Clé enregistrée sur cet appareil.')
   await page.evaluate('document.querySelector(\'input[type="password"]\') === null && document.querySelectorAll("h2")[1].scrollIntoView(); true')
   await shot('13-cle')
   await goTo('#/academy/ESSAI1/notion/arbre', 'Expliquer avec l’IA')
@@ -247,8 +249,10 @@ try {
   await new Promise(done => fake.listen(8443, done))
   const sites = await startSites({ folder: certificates, code: 'ESSAI1', port: 8444 })
   kill()
-  shell(`echo '_ --ignore-certificate-errors --host-resolver-rules="MAP api.anthropic.com:443 10.0.2.2:8443, MAP partage.example:443 10.0.2.2:8444, MAP ecole.example:443 10.0.2.2:8444"' > /data/local/tmp/webview-command-line; chmod 644 /data/local/tmp/webview-command-line`)
+  shell(`echo '_ --ignore-certificate-errors --host-resolver-rules="MAP api.anthropic.com:443 10.0.2.2:8443, MAP api.github.com:443 10.0.2.2:8443, MAP partage.example:443 10.0.2.2:8444, MAP ecole.example:443 10.0.2.2:8444"' > /data/local/tmp/webview-command-line; chmod 644 /data/local/tmp/webview-command-line`)
   await launch()
+  await sees('Blocus 99.0.0 est disponible')
+  await page.evaluate('document.querySelector("#update-note .icon-btn").click(); true')
   await goTo('#/academy/ESSAI1/notion/arbre', 'Expliquer avec l’IA')
   await click('Expliquer avec l’IA')
   await sees('Un arbre de')
@@ -333,6 +337,38 @@ try {
   await shot('21-paysage')
   shell('settings', 'put', 'system', 'user_rotation', '0')
   assert.ok(await page.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'the page is wider than the screen')
+  shell('cmd', 'uimode', 'night', 'no')
+
+  // The screen of an 11-inch tablet: upright, on its side, then two halves of it. The app stays open all along.
+  for (const [name, size, columns] of [['debout', '1600x2560', 1], ['couchee', '2560x1600', 2], ['demi-largeur', '1270x1600', 1], ['demi-hauteur', '1600x1270', 1]]) {
+    step(`tablet: ${name}`)
+    shell('wm', 'size', size)
+    shell('wm', 'density', '340')
+    const width = Math.round(Number(size.split('x')[0]) / (340 / 160))
+    await until(() => page.evaluate(`Math.abs(innerWidth - ${width}) < 4`), 'the page did not take the new size')
+    for (const [hash, wanted] of [['#/aujourdhui', 'Prochain examen'], ['#/calendrier', 'Lun.'], ['#/cours/ESSAI1', 'Tout télécharger'], ['#/reglages', 'Général'], ['#/academy/ESSAI1/notion/arbre', 'Un arbre à cinq sommets']]) {
+      await goTo(hash, wanted)
+      assert.ok(await page.evaluate('document.documentElement.scrollWidth <= innerWidth'), `${hash} is wider than the screen`)
+      // Half the height of a tablet is not a keyboard: the menu stays.
+      assert.ok(await page.evaluate('document.querySelector("#views").checkVisibility()'), `no menu on ${hash}`)
+      if (hash.startsWith('#/cours')) await shot(`22-tablette-${name}-cours`)
+    }
+    assert.equal(await page.evaluate('document.querySelector(".nav-toggle") ? 1 : 2'), columns, 'the list of sheets did not follow the size')
+    await page.evaluate('scrollTo(0, 0); true')
+    await shot(`22-tablette-${name}-fiche`)
+    await page.evaluate('document.querySelector(".sources a").click(); true')
+    await until(() => page.evaluate('Boolean(document.querySelector(\'.viewer .page[data-page="2"][data-drawn]\'))'), 'page 2 is not drawn')
+    assert.ok(await page.evaluate('document.querySelector(\'.viewer .page[data-page="2"]\').offsetHeight <= innerHeight'), 'a slide is taller than the screen')
+    await shot(`22-tablette-${name}-pdf`)
+    await click('Fermer')
+  }
+  // Turned while a slide is open: the same one stays in sight.
+  await page.evaluate('document.querySelector(".sources a").click(); true')
+  await sees('2 / 3')
+  shell('wm', 'size', '2560x1600')
+  await wait(2000)
+  assert.ok((await text()).includes('2 / 3'), 'another page came up')
+  await until(() => page.evaluate('(() => { const canvas = document.querySelector(\'.viewer .page[data-page="2"] canvas\'); return canvas && Math.abs(canvas.width / canvas.clientWidth - devicePixelRatio) < 0.2 })()'), 'the slide was not drawn again for its new size')
   console.log('Android test OK')
 } catch (error) {
   await shot('echec').catch(() => {})
@@ -340,6 +376,8 @@ try {
   console.error(shell('logcat', '-d', '-t', '150'))
   throw error
 } finally {
+  shell('wm', 'size', 'reset')
+  shell('wm', 'density', 'reset')
   fake.close()
   fake.closeAllConnections()
 }

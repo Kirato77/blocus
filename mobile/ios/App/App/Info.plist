@@ -27,7 +27,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Pour photographier un schéma ou une page de notes et l’ajouter à une fiche. La photo reste sur ton téléphone.</string>
+	<string>Pour photographier un schéma ou une page de notes et l’ajouter à une fiche. La photo reste sur ton appareil.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

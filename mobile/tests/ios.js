@@ -105,6 +105,11 @@
       await goTo('#/academy/ESSAI1/notion/arbre', 'Un arbre à cinq sommets')
       await until(() => document.querySelector('figure img')?.naturalWidth > 0, 'the imported picture is not shown')
       await shot('05-import')
+      for (const [hash, wanted] of [['#/calendrier', 'Lun.'], ['#/cours/ESSAI1', 'Tout télécharger'], ['#/reglages', 'Général']]) {
+        await goTo(hash, wanted)
+        if (document.documentElement.scrollWidth > innerWidth) throw new Error(`${hash} is wider than the screen`)
+        if (hash !== '#/reglages') await shot(`05-${hash.split('/')[1]}`)
+      }
       await goTo('#/cours/ESSAI1', 'Ajouter un fichier')
       give('.section-head input[type=file]', new File([Uint8Array.from(atob(fixtures.slides), letter => letter.charCodeAt(0))], 'arbres.pdf'))
       await until(() => window.blocusMobile.present('ESSAI1', 'Chapitre 1/arbres.pdf'), 'the file did not go where the sheet cites it')
@@ -122,7 +127,7 @@
       const key = `sk-ant-essai-${'0'.repeat(32)}`
       fill('input[type="password"]', key)
       click('Enregistrer la clé')
-      await sees('Clé enregistrée sur ce téléphone.')
+      await sees('Clé enregistrée sur cet appareil.')
       await goTo('#/academy/ESSAI1/notion/arbre', 'Expliquer avec l’IA')
       // The real service, which must refuse this key.
       // Its network, not the app, may fail for a moment: the reason goes to the log, and the question is asked again.

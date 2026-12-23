@@ -161,6 +161,8 @@ export async function savePicture(folder, path, content) {
   const same = file => readFile(file).then(existing => existing.equals(content), () => false)
   // An imported sheet may point to a hidden folder, whose name writeTarget changes.
   if (await same(readTarget(folder, path))) return path
+  // Back from another device, where that folder lost its dot: the picture is still in the hidden one.
+  if (/^\w/.test(path) && await same(readTarget(folder, `.${path}`))) return `.${path}`
   // Parentheses would end the picture's path in a sheet's text.
   const base = join(folder, wanted.slice(folder.length + 1, -type.length).replace(/[()[\]]/g, '_'))
   await mkdir(dirname(wanted), { recursive: true })
@@ -855,6 +857,10 @@ if (isMain && process.argv[2] === '--test') {
   assert.equal(await savePicture(pictures, 'Images/a.png', other), 'Images/a-2.png', 'another picture must not replace it')
   assert.deepEqual(await readFile(join(pictures, 'Images', 'a.png')), png)
   assert.equal(await savePicture(pictures, '.schemas/IMG (1)[x].svg', Buffer.from('<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"/>')), 'schemas/IMG _1__x_.svg')
+  await mkdir(join(pictures, '.cachées'))
+  await writeFile(join(pictures, '.cachées', 'b.png'), png)
+  assert.equal(await savePicture(pictures, 'cachées/b.png', png), '.cachées/b.png', 'a picture that comes back is not kept twice')
+  assert.equal(await savePicture(pictures, 'cachées/b.png', other), 'cachées/b.png')
   await assert.rejects(savePicture(pictures, 'a.png', Buffer.from('<html>')), /refusée/)
   await assert.rejects(savePicture(pictures, 'a.pdf', Buffer.from('%PDF-')), /refusée/)
   await assert.rejects(savePicture(pictures, 'a.html', png), /refusé/)

@@ -151,13 +151,23 @@
     @media (max-width: 860px) {
       .today, .courses { grid-template-columns: 1fr; }
       .course-list { position: static; }
-      .cell { min-height: 64px; }
-      .cell .line, .cell .more { display: none; }
-      .cell .count { display: block; }
-      .cell .exam-chip { font-size: 0; height: 6px; padding: 0; background: var(--c); }
       .task { flex-wrap: wrap; row-gap: 4px; }
       .task label { flex-basis: 100%; }
       .task input[type="date"] { margin-left: 22px; }
+    }
+    /* A tablet held upright: the courses still fit beside the open one. */
+    @media (min-width: 721px) and (max-width: 860px) {
+      .courses:not(:has(.academy-nav)) { grid-template-columns: 220px minmax(0, 1fr); }
+      .courses:not(:has(.academy-nav)) .course-list { position: sticky; }
+      .task { flex-wrap: nowrap; }
+      .task label { flex-basis: auto; }
+      .task input[type="date"] { margin-left: 0; }
+      .panel:has(> .calendar) { padding: 14px 10px; }
+      .calendar { gap: 3px; }
+      .cell { padding: 6px 4px; }
+      .cell .line { font-size: .69rem; gap: 3px; letter-spacing: -.02em; }
+      .cell .dot { width: 6px; height: 6px; }
+      .exam-chip { padding: 1px 3px; }
     }
     /* Editing and settings */
     .grid-form { display: grid; gap: 10px; }
@@ -202,6 +212,12 @@
     /* On a phone the sheet comes first; the chapter list follows it. */
     @media (max-width: 860px) { .academy-nav { max-height: none; overflow: visible; order: 2; } }
     @media (max-width: 720px) {
+      .cell { min-height: 64px; }
+      .cell .line:not(.plan-line), .cell .more { display: none; }
+      /* Only the dot: the day has sheets of this course to study. */
+      .cell .plan-line { font-size: 0; }
+      .cell .count { display: block; }
+      .cell .exam-chip { font-size: 0; height: 6px; padding: 0; background: var(--c); }
       main { padding-top: 16px; padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
       header { margin-bottom: 16px; flex-wrap: nowrap; }
       .brand small { display: none; }
@@ -849,7 +865,12 @@
             const exam = firstExam(item)
             return h('button', { type: 'button', class: `course-item${item.skip ? ' skipped' : ''}`, ...color(item),
               'aria-pressed': String(item === course), 'data-key': `course-${item.code}`,
-              onclick: () => update(() => { ui.course = item.code; ui.editing = null }) },
+              onclick: () => {
+                update(() => { ui.course = item.code; ui.editing = null })
+                // In one column, the course opens under the list: out of sight.
+                const [list, detail] = view.querySelector('.courses').children
+                if (detail.offsetLeft === list.offsetLeft) detail.scrollIntoView()
+              } },
               h('span', { class: 'day-badge' },
                 h('strong', {}, exam ? format(exam.date, { day: 'numeric' }) : '–'),
                 h('small', {}, exam ? format(exam.date, { month: 'short' }) : '')),
@@ -1204,7 +1225,7 @@
         h('div', { class: 'actions' },
           h('button', { type: 'button', class: 'btn danger', onclick: () => {
             ui.editing = null
-            removeWithUndo(data.courses, course, `${course.code} supprimé (les fichiers restent sur ${mobile ? 'ton téléphone' : 'ton disque'}).`, () => { ui.course = sortedCourses()[0]?.code })
+            removeWithUndo(data.courses, course, `${course.code} supprimé (les fichiers restent sur ton ${mobile ? 'appareil' : 'disque'}).`, () => { ui.course = sortedCourses()[0]?.code })
           } }, 'Supprimer ce cours')))
     }
 
@@ -1246,7 +1267,7 @@
           h('p', { class: 'muted small' }, '« Partager mon programme » crée un fichier avec tes cours, tes liens et la liste de tes fichiers, sans tes notes, ta progression, tes images ni tes fiches Academy (elles se partagent avec « Exporter les fiches »). Tes amis l’importent pour démarrer.')),
         h('section', { class: 'panel stack' },
           h('h2', { class: 'danger' }, 'Tout recommencer'),
-          h('p', { class: 'muted small' }, 'Efface tous les cours, tâches et notes de Blocus. Les fichiers des cours restent sur ' + (mobile ? 'ton téléphone.' : 'ton disque.')),
+          h('p', { class: 'muted small' }, 'Efface tous les cours, tâches et notes de Blocus. Les fichiers des cours restent sur ton ' + (mobile ? 'appareil.' : 'disque.')),
           h('div', {}, h('button', { type: 'button', class: 'btn danger', onclick: async () => {
             if (!await ask({ title: 'Tout effacer ?', text: 'Tes cours, tâches, notes, fiches et ta progression disparaissent de Blocus. Exporte-les d’abord si tu veux les garder.\n' + backupPlace, ok: 'Tout effacer', danger: true })) return
             data = null
@@ -1258,8 +1279,8 @@
     // On a phone, in place of the folder and Moodle panels.
     function renderPhone() {
       return h('section', { class: 'panel stack' },
-        h('h2', {}, 'Sur ce téléphone'),
-        h('p', {}, h('strong', {}, 'Le téléphone et l’ordinateur ne se synchronisent pas.'), ' Chacun garde ses propres données. Importer un fichier remplace tout ce qu’il y a sur l’appareil : travaille sur un seul à la fois.'),
+        h('h2', {}, 'Sur cet appareil'),
+        h('p', {}, h('strong', {}, 'Tes appareils ne se synchronisent pas entre eux.'), ' Chacun garde ses propres données. Importer un fichier remplace tout ce qu’il y a sur l’appareil : travaille sur un seul à la fois.'),
         h('ol', { class: 'rich' },
           h('li', {}, 'Sur l’ordinateur : Réglages → Exporter, puis envoie-toi le fichier (Drive, e-mail, câble…).'),
           h('li', {}, 'Ici : Mes données → Importer. Fiches, progression, tâches et images arrivent avec.'),
@@ -1300,9 +1321,9 @@
         h('p', { class: 'small' }, h('strong', {}, 'C’est payant, à part de ton abonnement.'), ' Un abonnement Claude ou ChatGPT ne paie pas l’API : elle se facture à l’usage, sur un compte platform.claude.com avec du crédit prépayé. Compte de l’ordre de quelques centimes par question avec Sonnet, davantage pour écrire des fiches ou avec Opus. Sans clé, tout marche quand même avec ton app Claude ou ChatGPT.'),
         mobile.keyProblem && h('p', { class: 'danger small' }, mobile.keyProblem),
         mobile.hasKey
-          ? h('div', { class: 'row' }, h('span', {}, 'Clé enregistrée sur ce téléphone.'), h('button', { type: 'button', class: 'btn danger', onclick: () => change(mobile.removeKey) }, 'Supprimer la clé'))
+          ? h('div', { class: 'row' }, h('span', {}, 'Clé enregistrée sur cet appareil.'), h('button', { type: 'button', class: 'btn danger', onclick: () => change(mobile.removeKey) }, 'Supprimer la clé'))
           : h('form', { class: 'add-task', style: 'margin-top: 0', onsubmit: event => { event.preventDefault(); change(() => mobile.saveKey(field.value)) } }, field, h('button', { type: 'submit', class: 'btn' }, 'Enregistrer la clé')),
-        h('p', { class: 'muted small' }, 'La clé reste dans le stockage sécurisé du téléphone (trousseau iOS ou Android Keystore) : ni dans tes données, ni dans un export. Mets une limite de dépense sur platform.claude.com.'))
+        h('p', { class: 'muted small' }, 'La clé reste dans le stockage sécurisé de l’appareil (trousseau iOS ou Android Keystore) : ni dans tes données, ni dans un export. Mets une limite de dépense sur platform.claude.com.'))
     }
 
     function renderAISettings() {
@@ -1420,7 +1441,7 @@
           } }, 'Ajouter la sélection'))))
     }
 
-    const backupPlace = mobile ? 'Une copie reste dans Réglages → Sur ce téléphone.' : 'Une copie reste dans le dossier .blocus-sauvegardes.'
+    const backupPlace = mobile ? 'Une copie reste dans Réglages → Sur cet appareil.' : 'Une copie reste dans le dossier .blocus-sauvegardes.'
     async function exportAll() {
       const images = {}
       let missing = 0
@@ -1699,13 +1720,19 @@
     // Called by the desktop app where it cannot install a new version by itself (macOS).
     window.blocusUpdate = version => {
       const note = document.querySelector('#update-note')
-      note.replaceChildren(h('span', { style: 'flex: 1 1 260px' }, `Blocus ${version} est disponible. Télécharge-la, puis remplace Blocus dans ton dossier Applications.`),
+      note.replaceChildren(h('span', { style: 'flex: 1 1 260px' }, `Blocus ${version} est disponible. ${!mobile ? 'Télécharge-la, puis remplace Blocus dans ton dossier Applications.'
+        : mobile.ios ? 'Installe-la comme la première fois : tes données restent.' : 'Télécharge blocus-android.apk et ouvre-le : il s’installe par-dessus, tes données restent.'}`),
         h('a', { href: 'https://github.com/Kirato77/blocus/releases/latest', target: '_blank', rel: 'noopener' }, 'Voir la nouvelle version ↗'),
         h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Fermer', onclick: () => { note.hidden = true } }, '×'))
       note.hidden = false
     }
     // Called by the desktop app before its window closes: true once everything is written to the data folder.
-    window.blocusBeforeQuit = async () => { await flush(); return !(dirty() || conflict) }
+    window.blocusBeforeQuit = async () => {
+      // Twice: something typed while the first save was running still needs its own.
+      await flush()
+      if (dirty()) await flush()
+      return !(dirty() || conflict)
+    }
     quitButton.addEventListener('click', async () => {
       if (!await ask({ title: 'Quitter Blocus ?', text: 'Ton travail est enregistré dans ton dossier. Relance l’app pour continuer.', ok: 'Quitter' })) return
       await flush()
@@ -2336,7 +2363,7 @@
           area,
           present.length > 0 && h('div', {}, h('h3', {}, 'Joindre les fichiers du cours'),
             h('div', { class: 'check-list' }, present.map((path, index) => h('label', {}, boxes[index], h('span', {}, path))))),
-          paths.length > present.length && h('p', { class: 'muted small' }, 'Un fichier cité n’est pas sur ton téléphone : ajoute-le depuis la page du cours pour que l’IA s’appuie dessus.'),
+          paths.length > present.length && h('p', { class: 'muted small' }, 'Un fichier cité n’est pas sur ton appareil : ajoute-le depuis la page du cours pour que l’IA s’appuie dessus.'),
           h('div', { class: 'actions', style: 'margin-top: 0' },
             h('button', { type: 'button', class: 'btn primary', onclick: send }, 'Envoyer à mon IA'),
             h('button', { type: 'button', class: 'btn', onclick: () => { note.textContent = copyText(area.value) ? 'Question copiée : colle-la dans ton IA.' : 'Copie impossible : sélectionne le texte et copie-le à la main.' } }, 'Copier la question')),
@@ -2609,7 +2636,10 @@
       return hits.sort((a, b) => a.rank - b.rank).slice(0, 40)
     }
 
-    const narrow = () => matchMedia('(max-width: 860px)').matches
+    const oneColumn = matchMedia('(max-width: 860px)')
+    const narrow = () => oneColumn.matches
+    // A tablet turned on its side, a window made narrower.
+    oneColumn.addEventListener('change', () => data && render())
 
     function renderAcademyNav(course) {
       const current = ui.academyItem
