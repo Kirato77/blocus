@@ -159,6 +159,21 @@ try {
   assert.deepEqual(figures, [[40, 'Légende X[1]'], [null, 'Absente'], [null, 'Dehors']],
     figures ? undefined : `the sheet is not shown: ${await evaluate(`JSON.stringify([location.hash, ui.view, data.courses.map(course => course.code), document.hidden, document.querySelector('dialog')?.innerText, document.querySelector('#view').innerText.slice(0, 300)])`)}`)
 
+  // An answer is readable while it is being written.
+  const written = await evaluate(`(async () => {
+    const key = 'essai'
+    const session = { key, code: 'TEST102', tool: { label: 'IA', models: [] }, sources: [], suggestions: [], controller: new AbortController(), messages: [{ role: 'user', text: 'Question' }, { role: 'assistant', text: '', pending: true }] }
+    aiSessions.set(key, session)
+    document.querySelector('#view').append(aiPanel(key))
+    session.messages[1].text = 'Premier **mot**.\\n\\n- un\\n- deux'
+    paint(session)
+    await new Promise(done => setTimeout(done, 300))
+    const text = document.querySelector('[data-ai="essai"] .pending').innerText
+    aiSessions.delete(key)
+    return text.replace(/\\s+/g, ' ').trim()
+  })()`)
+  assert.equal(written, 'Premier mot. un deux', 'the answer cannot be read while it is written')
+
   // A picture added from the sheet's form: the file lands in the course's folder, the text gets a paragraph of its own at
   // the cursor, and it is still there after a reload. A second one with the same name replaces nothing.
   await api('PUT', '/api/donnees', { ...await api('GET', '/api/donnees'), courses: [{ ...course, code: 'TEST102', academy: { concepts: [{ id: 'ajout', title: 'Fiche à illustrer', summary: 'Avant.Après.' }], exercises: [] } }] },

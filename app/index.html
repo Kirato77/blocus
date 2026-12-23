@@ -3515,7 +3515,7 @@ rest && `Ce fichier a déjà des fiches, ou une partie. Lis ${rest} et écris se
       session.frame = requestAnimationFrame(() => {
         session.frame = null
         const box = document.querySelector(`[data-ai="${CSS.escape(session.key)}"] .ai-msg.pending`)
-        if (box) box.replaceChildren(...answerBody(session, session.messages.at(-1)))
+        if (box) box.replaceChildren(...answerBody(session, session.messages.at(-1)).flat(Infinity).filter(Boolean))
       })
     }
 
