@@ -240,7 +240,8 @@
       await goTo('#/cours/DUPC', 'Du PC')
       fill('input[aria-label="Nouvelle tâche"]', 'Du téléphone')
       document.querySelector('input[aria-label="Nouvelle tâche"]').closest('form').requestSubmit()
-      await until(() => document.querySelector('#save-state').textContent === 'Synchronisé', 'nothing says that the computer has it all', 60)
+      // Until the save starts, the page still says it of what was there before.
+      await until(() => !dirty() && document.querySelector('#save-state').textContent === 'Synchronisé', 'nothing says that the computer has it all', 60)
       await shot('14-synchronise')
     },
   }

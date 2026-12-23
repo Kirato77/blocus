@@ -322,7 +322,12 @@ try {
   await sees('Gmail : même conversation')
   await page.evaluate(`mobile.ai.app = { id: 'com.android.settings', label: 'Réglages' }; true`)
   // On a tablet, Android closes the split screen of an app that was killed (above) late, at times over the one just opened.
-  const again = async () => { await click('Expliquer avec l’IA'); await wait(3000); return onTop().includes('com.android.settings') }
+  const again = async () => {
+    await click('Expliquer avec l’IA')
+    await until(() => onTop().includes('com.android.settings'), 'not opened').catch(() => {})
+    await wait(2000)
+    return onTop().includes('com.android.settings')
+  }
   assert.ok(await again() || await again(), 'the open conversation did not come back')
   back()
   await until(() => onTop().includes(id), 'Blocus did not come back')
@@ -601,7 +606,7 @@ try {
   await until(() => page.evaluate('document.querySelector("figure img")?.naturalWidth > 0'), 'the picture of the computer’s sheet is not shown')
   await page.evaluate(`update(() => findCourse('DUPC').tasks.push({ text: 'Du téléphone', date: '', done: false })); true`)
   assert.equal(await finished, 0, 'the computer did not get what was done here')
-  await until(() => page.evaluate('document.querySelector("#save-state").textContent === "Synchronisé"'), 'nothing says that the computer has it all')
+  await until(() => page.evaluate('!dirty() && document.querySelector("#save-state").textContent === "Synchronisé"'), 'nothing says that the computer has it all')
   await shot('24-synchronise')
   console.log('Android test OK')
 } catch (error) {
