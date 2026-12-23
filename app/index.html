@@ -1584,6 +1584,16 @@
       if (top < 0) window.scrollBy(0, top - 12)
     }
 
+    // The chapter list scrolls on its own: keep its place, and keep the open sheet in sight.
+    function placeNav(scroll = 0) {
+      const nav = document.querySelector('.academy-nav')
+      if (!nav) return
+      nav.scrollTop = scroll
+      const current = nav.querySelector('.nav-item.current[data-key^="sheet-"]')
+      if (current && (current.offsetTop < nav.scrollTop || current.offsetTop + current.offsetHeight > nav.scrollTop + nav.clientHeight)) {
+        nav.scrollTop = current.offsetTop - nav.clientHeight / 3
+      }
+    }
     function render() {
       if (!data) return
       setHeader()
@@ -1596,15 +1606,7 @@
       document.querySelectorAll('#views button').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.view === ui.view)))
       const renderers = { calendar: renderCalendar, courses: renderCourses, academy: renderAcademy, settings: renderSettings }
       view.replaceChildren((renderers[ui.view] ?? renderToday)())
-      // The chapter list scrolls on its own: keep its place, and keep the open sheet in sight.
-      const nav = document.querySelector('.academy-nav')
-      if (nav) {
-        nav.scrollTop = navScroll ?? 0
-        const current = nav.querySelector('.nav-item.current[data-key^="sheet-"]')
-        if (current && (current.offsetTop < nav.scrollTop || current.offsetTop + current.offsetHeight > nav.scrollTop + nav.clientHeight)) {
-          nav.scrollTop = current.offsetTop - nav.clientHeight / 3
-        }
-      }
+      placeNav(navScroll)
       // Renderers fill in defaults (first course…), so the route is read after them.
       const route = routeOf()
       const moved = route !== location.hash
@@ -2640,8 +2642,15 @@
 
     const oneColumn = matchMedia('(max-width: 860px)')
     const narrow = () => oneColumn.matches
-    // A tablet turned on its side, a window made narrower.
-    oneColumn.addEventListener('change', () => data && render())
+    // A tablet turned on its side, a window made narrower: only that list changes. A full redraw would lose a text being typed.
+    oneColumn.addEventListener('change', () => {
+      const nav = document.querySelector('.academy-nav')
+      if (!nav) return
+      const searching = document.activeElement?.dataset.key === 'academy-search'
+      nav.replaceWith(renderAcademyNav(academyCourse()))
+      placeNav()
+      if (searching) document.querySelector('[data-key="academy-search"]').focus()
+    })
 
     function renderAcademyNav(course) {
       const current = ui.academyItem

@@ -96,7 +96,8 @@ class SitePanel extends LinearLayout {
         );
         addView(web, new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1));
         ViewCompat.setOnApplyWindowInsetsListener(this, (view, insets) -> {
-            Insets edges = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime());
+            // Not the keyboard: Capacitor already takes its height off the whole window.
+            Insets edges = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
             setPadding(edges.left, edges.top, edges.right, edges.bottom);
             return insets;
         });

@@ -277,6 +277,7 @@ try {
   // Removed first: a failed reading would leave the previous one.
   const bar = () => shell('rm -f /sdcard/ecran.xml; uiautomator dump /sdcard/ecran.xml > /dev/null 2>&1; cat /sdcard/ecran.xml 2> /dev/null || true').match(/text="Terminé"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/i)?.slice(1).map(Number)
   await until(bar, 'the login page did not come up')
+  assert.equal(await page.evaluate(`window.capacitorExports.registerPlugin('Natif').evaluate({ script: 'location.pathname' }).then(answer => answer.value)`), '/login/ecole', 'the page shown is not the one to log in on')
   await shot('16-connexion')
   back()
   await sees('Connecte-toi sur partage.example')
@@ -363,6 +364,13 @@ try {
     await shot(`22-tablette-${name}-pdf`)
     await click('Fermer')
   }
+  // Turned while a question is being typed: the list opens beside the sheet, the text stays.
+  await fill('.ai-form input', 'Une question à moitié écrite')
+  shell('wm', 'size', '2560x1600')
+  await until(() => page.evaluate('!document.querySelector(".nav-toggle")'), 'the list of sheets did not open')
+  assert.equal(await page.evaluate('document.querySelector(".ai-form input").value'), 'Une question à moitié écrite', 'turning the tablet loses what was typed')
+  shell('wm', 'size', '1600x2560')
+  await until(() => page.evaluate('Boolean(document.querySelector(".nav-toggle"))'), 'the list of sheets did not fold')
   // Turned while a slide is open: the same one stays in sight.
   await page.evaluate('document.querySelector(".sources a").click(); true')
   await sees('2 / 3')
