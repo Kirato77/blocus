@@ -214,7 +214,7 @@
   }
 
   // Opens the site of this address, or stays on it, and returns run(fn, ...args): runs fn there and gives its value.
-  async function openSite(href) {
+  async function openSite(href, limit = 90_000) {
     const { origin, host } = new URL(href)
     if (await evaluate('location.origin') !== origin) await loadSite(href)
     const attempt = async (action, args) => {
@@ -222,7 +222,7 @@
       if (await evaluate('location.origin') !== origin) return { login: true }
       const name = `blocus${crypto.randomUUID().replaceAll('-', '')}`
       await evaluate(`window.${name} = {}; (async () => (${action})(...${JSON.stringify(args)}))().then(value => { window.${name} = { done: true, value } }, error => { window.${name} = { done: true, error: String(error) } }); null`)
-      for (const end = Date.now() + 90_000; ; await new Promise(done => setTimeout(done, 100))) {
+      for (const end = Date.now() + limit; ; await new Promise(done => setTimeout(done, 100))) {
         const answer = JSON.parse(await evaluate(`JSON.stringify(window.${name} ?? null)`) ?? 'null')
         if (!answer) throw new Failure(503, 'la page du site a changé pendant la lecture : réessaie.')
         if (!answer.done && Date.now() < end) continue
@@ -281,7 +281,8 @@
 
   // Limit: a file that its site keeps on another address cannot be read from here, and is reported as such.
   async function siteBytes(href, page) {
-    const run = await openSite(page)
+    // A big file on a slow connection takes a while.
+    const run = await openSite(page, 900_000)
     const { status, size } = await run(async href => {
       const response = await fetch(href, { credentials: 'include' }).catch(() => null)
       if (!response) return { status: 0 }

@@ -85,6 +85,11 @@ try {
   assert.deepEqual([brief(result.found), result.errors], [[['notes.pdf', 'Site du cours/notes.pdf', undefined, undefined, undefined]], []])
   assert.ok(!sites.requests.includes('/my/'))
 
+  // Offline, or a site that is down: said in plain words.
+  await set({ pages: ['https://127.0.0.1:1/'], files: [{ path: 'a.pdf', url: 'https://127.0.0.1:1/a.pdf' }] })
+  assert.match((await search()).errors[0], /Le site ne répond pas/)
+  await assert.rejects(api('POST', '/api/telecharger', { code: 'TESTH101', path: 'a.pdf' }), /Le site ne répond pas/)
+
   // One address for all the courses: the student is asked to log in, then the course is found by its code.
   await set({}, [shared])
   result = await search()

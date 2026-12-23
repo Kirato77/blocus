@@ -357,12 +357,15 @@ async function inTab(tab, source, ...args) {
   return result.value
 }
 
+// fetch() says « fetch failed » or « terminated » whatever the reason.
+const unreachable = error => { throw error instanceof HttpError ? error : new HttpError(502, 'Le site ne répond pas. Vérifie ta connexion internet, puis réessaie.') }
+
 // What app/sites.mjs needs from a computer.
 const web = {
   safeName, allowed: allowedExtensions,
   read: async href => {
-    const response = await fetch(href, { signal: AbortSignal.timeout(30_000) })
-    return { status: response.status, url: response.url, html: await response.text() }
+    const response = await fetch(href, { signal: AbortSignal.timeout(30_000) }).catch(unreachable)
+    return { status: response.status, url: response.url, html: await response.text().catch(unreachable) }
   },
   open: async href => {
     const tab = await platformTab(href)
@@ -398,7 +401,7 @@ async function* platformBytes(url, page) {
 async function* publicBytes(url) {
   // A big file takes the time it takes: only a silence is an error.
   const silence = new AbortController()
-  const timer = setTimeout(() => silence.abort(new HttpError(504, 'Le site ne répond plus : réessaie.')), 60_000)
+  const timer = setTimeout(() => silence.abort(), 60_000)
   try {
     const response = await fetch(url, { signal: silence.signal })
     if (!response.ok) throw new HttpError(response.status === 404 ? 404 : 502, `Réponse HTTP ${response.status}`)
@@ -407,6 +410,8 @@ async function* publicBytes(url) {
       timer.refresh()
       yield Buffer.from(chunk)
     }
+  } catch (error) {
+    unreachable(error)
   } finally {
     clearTimeout(timer)
   }
