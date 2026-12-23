@@ -2,6 +2,7 @@ package io.github.kirato77.blocus;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.graphics.Bitmap;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -36,6 +37,7 @@ class SitePanel extends LinearLayout {
     private final TextView label;
     private Loaded loading;
     private String failure;
+    private boolean started;
     private Runnable closed;
     private final OnBackPressedCallback back = new OnBackPressedCallback(false) {
         @Override
@@ -74,7 +76,14 @@ class SitePanel extends LinearLayout {
                 }
 
                 @Override
+                public void onPageStarted(WebView view, String url, Bitmap icon) {
+                    started = true;
+                }
+
+                @Override
                 public void onPageFinished(WebView view, String url) {
+                    // Android can say it again about the page before this one. A page that failed never starts.
+                    if (!started && failure == null) return;
                     // « Back » must not lead to the site asked for before this one.
                     if (loading != null) view.clearHistory();
                     finish(failure);
@@ -94,6 +103,7 @@ class SitePanel extends LinearLayout {
                 }
             }
         );
+        web.setDownloadListener((url, agent, disposition, type, length) -> finish("c’est un fichier, pas une page"));
         addView(web, new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1));
         ViewCompat.setOnApplyWindowInsetsListener(this, (view, insets) -> {
             // Not the keyboard: Capacitor already takes its height off the whole window.
@@ -110,6 +120,8 @@ class SitePanel extends LinearLayout {
         finish("remplacé");
         loading = loaded;
         failure = null;
+        // An address inside the page already open (« #… ») starts nothing: it finishes at once.
+        started = url.contains("#") && url.split("#")[0].equals(String.valueOf(web.getUrl()).split("#")[0]);
         web.loadUrl(url);
     }
 
