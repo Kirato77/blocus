@@ -574,7 +574,7 @@ const routes = {
     for (const path of Array.isArray(paths) ? paths : []) if (await Promise.resolve().then(() => stat(readTarget(folder, path))).then(info => info.isFile(), () => false)) there.push(path)
     return { paths: there }
   },
-  'GET /api/voisins': async () => ({ addresses: await neighbours() }),
+  'GET /api/voisins': async (request, url) => ({ addresses: await (url.searchParams.has('seul') ? neighboursNow : neighbours)() }),
   'POST /api/telecharger': async request => {
     const { code, path } = await readBody(request)
     const root = await requireRoot()
@@ -818,7 +818,8 @@ export function callDevice(address, message) {
       size += chunk.length
       if (size > deviceLimit) gone('Réponse trop grosse')
     })
-    socket.once('error', () => gone('L’autre appareil ne répond pas.'))
+    // Refused: the device is awake at that address, but nothing listens there.
+    socket.once('error', error => { socket.destroy(); fail(new HttpError(error.code === 'ECONNREFUSED' ? 503 : 504, 'L’autre appareil ne répond pas.')) })
     socket.once('close', () => {
       const answer = Buffer.concat(chunks)
       if (answer.length < 4 || answer.length !== 4 + answer.readUInt32BE(0)) return fail(new HttpError(502, 'L’autre appareil a refusé.'))
@@ -827,11 +828,16 @@ export function callDevice(address, message) {
   })
 }
 
-// Addresses of this computer's own local networks where something listens on Blocus's port. Only when the student asks.
-export async function neighbours() {
+// This computer's addresses on its local networks.
+function ownAddresses() {
   const virtual = /^(docker|br-|veth|virbr|vmnet|vboxnet|tailscale|zt|wg|tun|tap|utun|bridge|llw|awdl)|vethernet|virtualbox|vmware/i
-  const mine = Object.entries(networkInterfaces()).filter(([name]) => !virtual.test(name)).flatMap(([, addresses]) => addresses)
+  return Object.entries(networkInterfaces()).filter(([name]) => !virtual.test(name)).flatMap(([, addresses]) => addresses)
     .filter(item => item.family === 'IPv4' && !item.internal && !item.address.startsWith('169.254.')).map(item => item.address)
+}
+// Those of its neighbours that listen on Blocus's port: when the student asks, and by itself when a paired device is no longer
+// where it was (`neighboursNow`).
+export async function neighbours() {
+  const mine = ownAddresses()
   const candidates = [...new Set(mine.map(address => address.replace(/\d+$/, '')))].slice(0, 4)
     .flatMap(network => Array.from({ length: 254 }, (_, index) => network + (index + 1))).filter(address => !mine.includes(address))
   const found = []
@@ -850,6 +856,16 @@ export async function neighbours() {
   }
   await Promise.all(Array.from({ length: 254 }, next))
   return found
+}
+
+// The last look around. On the same network, the next one waits ten minutes, then twice as long each time, up to an hour:
+// a campus network does not like a computer that knocks at every door again and again.
+let around = { from: '', at: 0, wait: 0, found: [] }
+function neighboursNow() {
+  const from = ownAddresses().join()
+  const same = around.from === from
+  if (!same || Date.now() - around.at > around.wait) around = { from, at: Date.now(), wait: same ? Math.min(around.wait * 2, 3600_000) : 600_000, found: neighbours() }
+  return around.found
 }
 
 const server = createServer(async (request, response) => {
@@ -1020,7 +1036,8 @@ if (isMain && process.argv[2] === '--test') {
   behave = socket => socket.end()
   await assert.rejects(callDevice('127.0.0.1', Buffer.from('a')), error => error.status === 502)
   await new Promise(done => tablet.close(done))
-  await assert.rejects(callDevice('127.0.0.1', Buffer.from('a')), error => error.status === 504)
+  await assert.rejects(callDevice('127.0.0.1', Buffer.from('a')), error => error.status === 503)
+  assert.equal(neighboursNow(), neighboursNow(), 'the network is searched every time')
   console.log('Tests OK')
   process.exit(0)
 }

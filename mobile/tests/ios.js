@@ -227,13 +227,16 @@
       fill('input[name="platform"]', 'https://localhost:8444')
       await ask('Lister mes cours', 'Arbres & graphes')
     },
-    // tests/computer.mjs plays the computer: the shell script starts it with the code.
+    // tests/computer.mjs plays the computer: the shell script starts it, and compares the two numbers.
     async 5() {
       await goTo('#/reglages', 'Associer à mon ordinateur')
       click('Associer à mon ordinateur')
-      await sees('Tape ce code')
-      await shot('13-code')
-      await note('code', document.querySelector('.pair-code').textContent)
+      await sees('J’attends ton ordinateur')
+      await note('attend', 'OK')
+      await sees('Est-ce le même nombre')
+      await shot('13-nombre')
+      await note('nombre', document.querySelector('.pair-code').textContent)
+      click('Oui, le même')
       await until(() => window.blocusMobile.present('DUPC', 'Cours 1/leçon.txt'), 'the computer’s file did not come', 90)
       await goTo('#/academy/DUPC/notion/du-pc', 'Fiche du PC')
       await until(() => document.querySelector('figure img')?.naturalWidth > 0, 'the picture of the computer’s sheet is not shown')

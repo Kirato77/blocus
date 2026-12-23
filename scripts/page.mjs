@@ -17,9 +17,9 @@ export function loadPage(expression, world = {}) {
 }
 export const plain = value => JSON.parse(JSON.stringify(value))
 
-// A device: its page, its planner on disk and the files of its courses. `mobile`: a tablet's adapter; `call`: a computer's network;
+// A device: its page, its planner on disk and the files of its courses. `mobile`: a tablet's adapter; `call`: a computer's network, and `near`: the addresses it finds there;
 // `ai`: answers a request made to the AI, and `sizes`: the characters on each page of the files it can read.
-export async function device({ planner = null, files = {}, mobile = null, call = null, ai = null, sizes = {}, storage = new Map() }) {
+export async function device({ planner = null, files = {}, mobile = null, call = null, near = ['10.0.0.9'], ai = null, sizes = {}, storage = new Map() }) {
   const disk = { planner, rev: 1, files: new Map(Object.entries(files)) }
   const json = value => new Response(JSON.stringify(value))
   const routes = {
@@ -30,18 +30,14 @@ export async function device({ planner = null, files = {}, mobile = null, call =
     'POST /api/presents': (query, body) => { const { code, paths } = JSON.parse(body); return { paths: paths.filter(path => disk.files.has(`${code}/${path}`)) } },
     'GET /api/fichiers': query => [...disk.files].filter(([name]) => name.startsWith(`${query.get('code')}/`)).map(([name, content]) => ({ path: name.slice(name.indexOf('/') + 1), size: content.length })),
     'POST /api/ranger': async (query, body) => { disk.files.set(`${query.get('code')}/${query.get('path')}`, Buffer.from(await new Response(body).arrayBuffer())); return { ok: true } },
-    'GET /api/voisins': () => ({ addresses: ['10.0.0.9'] }),
+    'GET /api/voisins': () => ({ addresses: near }),
   }
   const window = { token: 'x', addEventListener() {}, ...(mobile && { blocusMobile: mobile }) }
-  // The code is read where the page draws it, and nothing else is drawn.
-  const page = loadPage(`{ get data() { return data }, get link() { return link }, get state() { return syncState }, get item() { return ui.academyItem }, save, flush, findCourse, syncOnce, findDevice, pairWith, copyFiles, showCode, seal, unseal, planPrint, takePlanner, boot,
-    replace(planner) { data = normalize(planner) }, prepare, preparing, pagesLeft, splitPages, addSheets,
-    blind(shown, answer) {
-      const real = h
-      h = (tag, attributes, ...content) => { if (attributes?.class === 'pair-code') shown(content[0]); return real(tag, attributes, ...content) }
-      render = toast = () => {}
-      modal = () => answer
-    } }`, {
+  // Nothing is drawn. A window of the page is answered at once on a computer, and stays open on a tablet.
+  const page = loadPage(`{ get data() { return data }, get links() { return devices }, get link() { return devices[0] }, get state() { return devices[0] && talkOf(devices[0]).state }, get item() { return ui.academyItem }, save, flush, findCourse,
+    syncOnce: (link = devices[0]) => syncOnce(link), copyFiles: (link = devices[0]) => copyFiles(link), findDevice, forgetLinks, pairWith, pairHere, get pairing() { return pairing }, shown: '',
+    seal, unseal, planPrint, boot, quiet(answer) { render = toast = () => {}; modal = () => answer; showSaveState = text => { this.shown = text } },
+    replace(planner) { data = normalize(planner) }, prepare, preparing, pagesLeft, splitPages, addSheets }`, {
     window, localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)), removeItem: key => storage.delete(key) }, Response, TextDecoderStream, AbortController,
     async fetch(path, { method = 'GET', body, headers } = {}) {
       if (headers?.['x-blocus-remplace']) disk.replaced = (disk.replaced ?? 0) + 1
@@ -51,9 +47,7 @@ export async function device({ planner = null, files = {}, mobile = null, call =
       if (url.pathname === '/api/fichier') { const content = disk.files.get(`${url.searchParams.get('code')}/${url.searchParams.get('path')}`); return content ? new Response(content) : new Response('', { status: 404 }) }
       return json(await routes[`${method} ${url.pathname}`](url.searchParams, body))
     } })
-  let code = ''
-  // On the computer, « Copier » is pressed; on the tablet, the window of the code stays.
-  page.blind(text => { code = text }, mobile ? new Promise(() => {}) : Promise.resolve('ok'))
+  page.quiet(mobile ? new Promise(() => {}) : Promise.resolve('ok'))
   await page.boot()
-  return { page, disk, window, storage, get code() { return code } }
+  return { page, disk, window, storage }
 }

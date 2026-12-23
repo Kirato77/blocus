@@ -89,7 +89,7 @@ Sur une tablette, Blocus découpe l'énoncé dans le PDF, sans la solution, et l
 
 ### Le même planning sur tous tes appareils
 
-Fiches, progression, notes et images passent tout seuls de l'ordinateur à la tablette ou au téléphone, chiffrés, par ton propre Wi-Fi. Sans Wi-Fi commun, un fichier suffit.
+Fiches, progression, notes et images passent tout seuls entre l'ordinateur, la tablette et le téléphone, chiffrés, par ton propre Wi-Fi. Pour les associer, compare le nombre affiché sur les deux écrans : rien à taper. Sans Wi-Fi commun, un fichier suffit.
 
 <img src="docs/images/appareils.webp" width="860" alt="La même fiche ouverte sur un ordinateur, une tablette et un téléphone.">
 
@@ -221,7 +221,7 @@ L'app livre aussi des composants tiers, chacun sous sa propre licence, avec leur
 - **AI help with your own account** (Claude Code, Codex, or the Claude and ChatGPT apps). It writes the sheets of a whole course, tells you which pages have none, and cites the page of your slides in every answer.
 - **Course files and past exams**, fetched from Moodle or from the sharing site of your school with your own login.
 - **Exercises with a pen.** On a tablet, Blocus cuts the statement out of the PDF, without its solution, and sends it to your handwriting app.
-- **Every device.** The computer and a tablet or phone stay in sync over your own Wi-Fi, end-to-end encrypted. Your data never goes through a server.
+- **Every device.** The computer, tablet and phone stay in sync over your own Wi-Fi, end-to-end encrypted. Your data never goes through a server.
 
 **Install.** Download the file for [Windows](https://github.com/Kirato77/blocus/releases/latest/download/blocus-windows-x64-setup.exe), [macOS](https://github.com/Kirato77/blocus/releases/latest/download/blocus-macos-universal.dmg), [Linux](https://github.com/Kirato77/blocus/releases/latest/download/blocus-linux-x64.AppImage), [Android](https://github.com/Kirato77/blocus/releases/latest/download/blocus-android.apk) or [iPhone and iPad](https://github.com/Kirato77/blocus/releases/latest/download/blocus-ios.ipa).
 

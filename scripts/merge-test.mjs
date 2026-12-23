@@ -140,4 +140,12 @@ for (let run = 0; run < 60; run++) {
     for (const entry of devices) { entry.planner = plain(both); entry.known = textsOf(entry.planner) }
   }
 }
+// Three devices: a text that comes back joined to another one is not written twice, and one that both changed is not cut.
+{
+  const [between, planner] = ['\n\n— Sur l’autre appareil —\n\n', notes => normalize({ courses: [{ code: 'UN', title: 'Un', notes }] })]
+  const joined = (a, b) => mergePlanners(planner(a), planner(b), { agreed: { UN: { 'champ/notes': 'Avant.' } } }).courses[0].notes
+  assert.equal(joined(`Un.${between}Deux.`, `Deux.${between}Trois.`), `Deux.${between}Trois.${between}Un.`)
+  assert.equal(joined('Avant. Un. Deux.', 'Avant. Un.'), 'Avant. Un. Deux.')
+  assert.equal(joined('Avant.', ''), '')
+}
 console.log('Merge tests OK')

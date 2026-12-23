@@ -1,6 +1,7 @@
 // A student's computer, for the tests of the phone app: pairs with the Blocus that answers on this machine (an emulator's port
 // brought here, or the simulator, which shares this Mac's network), then exchanges a planner, a picture and a file with it.
-//   node tests/computer.mjs <code shown by the phone>
+//   node tests/computer.mjs [task to wait for]
+// The phone shows its pairing window; its test says yes when the number is the one printed here.
 import assert from 'node:assert/strict'
 import { callDevice } from '../../app/server.mjs'
 import { device } from '../../scripts/page.mjs'
@@ -13,7 +14,9 @@ const pc = await device({
   files: { 'DUPC/.images/schema.svg': picture, 'DUPC/Cours 1/leçon.txt': lesson },
   call: (address, question) => callDevice(address, Buffer.from(question)).then(answer => new Response(answer), error => new Response(error.message, { status: error.status ?? 500 })),
 })
-await pc.page.pairWith(process.argv[2], '127.0.0.1')
+const giveUp = Date.now() + 90_000
+const link = await pc.page.pairWith({ typed: () => '127.0.0.1', open: () => Date.now() < giveUp, say() {}, same: async number => { console.log(`number ${number}`); return true }, pause: () => new Promise(done => setTimeout(done, 1000)) })
+assert.ok(link, 'the phone was not paired')
 const agree = async () => { await pc.page.syncOnce(); return pc.page.state.startsWith('à jour') }
 for (const end = Date.now() + 30_000; !await agree();) {
   assert.ok(Date.now() < end, pc.page.state)
@@ -26,13 +29,13 @@ await pc.page.copyFiles()
 assert.match(pc.page.state, /copié|des deux côtés/, 'the files were not copied')
 console.log(`Synchronised with ${pc.page.link.name}: ${theirs.join()} came, ${pc.page.state} in ${Date.now() - start} ms`)
 // What the student does there next comes here by itself.
-if (process.argv[3]) {
-  for (const end = Date.now() + 60_000; !pc.page.data.courses.some(course => course.tasks.some(task => task.text === process.argv[3]));) {
-    assert.ok(Date.now() < end, `« ${process.argv[3]} » never came`)
+if (process.argv[2]) {
+  for (const end = Date.now() + 60_000; !pc.page.data.courses.some(course => course.tasks.some(task => task.text === process.argv[2]));) {
+    assert.ok(Date.now() < end, `« ${process.argv[2]} » never came`)
     await new Promise(done => setTimeout(done, 1000))
     // The phone's test can end, and its app close, as soon as this computer has it all.
     await pc.page.syncOnce().catch(() => {})
   }
-  console.log(`« ${process.argv[3]} » came`)
+  console.log(`« ${process.argv[2]} » came`)
 }
 process.exit(0)

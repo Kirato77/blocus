@@ -130,20 +130,22 @@ Le PDF d'une série, une fois rempli, se corrige de la même façon, en une fois
 
 ## Le même planning sur l'ordinateur et la tablette
 
-Une fois les deux appareils associés, ce que tu fais sur l'un arrive sur l'autre tout seul : fiches, progression, tâches, notes, corrections et images.
+Une fois les appareils associés, ce que tu fais sur l'un arrive sur l'autre tout seul : fiches, progression, tâches, notes, corrections et images.
 
-1. Mets les deux sur le même Wi-Fi et ouvre Blocus sur les deux.
-2. Sur la tablette ou le téléphone : Réglages → Sur cet appareil → « Associer à mon ordinateur ». Un code s'affiche.
-3. Sur l'ordinateur : Réglages → Tablette et téléphone. Tape le code, puis « Associer ».
+1. Mets les deux sur le même Wi-Fi et ouvre Blocus sur les deux (version 0.10.1 ou plus récente).
+2. Sur la tablette ou le téléphone : touche « Associer à mon ordinateur » au premier lancement, ou dans Réglages → Sur cet appareil.
+3. Sur l'ordinateur : Réglages → Tablette et téléphone → « Associer un appareil ». Il trouve l'autre tout seul.
+4. Le même nombre s'affiche sur les deux écrans : réponds « Oui, le même » sur chacun. S'il est différent, réponds « Non ».
 
 Ensuite :
-- L'échange se fait tant que Blocus est ouvert sur les deux, sur le même Wi-Fi, en une dizaine de secondes. En haut, « Enregistré » devient « Synchronisé » quand l'autre appareil a tout : tu peux alors changer d'appareil.
+- L'échange se fait tant que Blocus est ouvert sur les deux, sur le même Wi-Fi, en une dizaine de secondes. En haut, « Enregistré » devient « Synchronisé » quand tous tes appareils ont tout : tu peux alors changer d'appareil.
 - Sans réseau commun, chacun continue de son côté. Tout est réuni à la prochaine rencontre, selon les règles ci-dessous.
 - Rien ne bouge pendant que tu écris, qu'une fenêtre ou un PDF est ouvert, ou que l'IA répond : l'échange attend.
 - « Copier les fichiers des cours », sur l'ordinateur, envoie les PDF qui manquent de chaque côté. Blocus montre d'abord leur nombre et leur taille, et n'en remplace aucun.
-- Un ordinateur s'associe à un seul appareil à la fois.
+- Un ordinateur s'associe à autant d'appareils que tu veux : recommence les mêmes étapes pour chacun. Ils passent tous par lui : ce que tu fais sur le téléphone arrive sur la tablette quand l'ordinateur a vu les deux.
+- Si l'adresse d'un appareil change, l'ordinateur le retrouve tout seul sur le Wi-Fi.
 
-Si la tablette n'est pas trouvée, ouvre « La tablette n'est pas trouvée ? » et tape l'adresse affichée sous le code. Certains Wi-Fi (campus, résidence) empêchent les appareils de se voir : utilise le partage de connexion de ton téléphone, ou un fichier. Android 17 et iOS demandent l'autorisation d'utiliser le réseau local : accepte-la.
+Si l'appareil n'est pas trouvé, ouvre « L'appareil n'est pas trouvé ? » et tape l'adresse affichée dessus. Certains Wi-Fi (campus, résidence, box avec l'isolation des appareils activée) empêchent les appareils de se voir : utilise le partage de connexion de ton téléphone ou de ton ordinateur, ou un fichier. Android 17 et iOS demandent l'autorisation d'utiliser le réseau local : accepte-la.
 
 ### D'un appareil à l'autre par un fichier
 

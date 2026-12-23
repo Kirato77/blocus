@@ -22,10 +22,9 @@ for part in 1 2 3 4 5; do
       xcrun simctl io booted screenshot "$here/ecrans/ios-$(basename "$wanted" .ecran).png" 2>/dev/null
       rm "$wanted"
     done
-    if [ -e "$essai/code" ]; then
-      code="$(cat "$essai/code")"
-      rm "$essai/code"
-      node "$here/computer.mjs" "$code" 'Du téléphone' &
+    if [ -e "$essai/attend" ]; then
+      rm "$essai/attend"
+      node "$here/computer.mjs" 'Du téléphone' > "$sites/ordinateur" &
       computer=$!
     fi
     [ -e "$essai/$part.fini" ] && break
@@ -40,5 +39,8 @@ for part in 1 2 3 4 5; do
   cat "$essai"/*.reseau 2>/dev/null || true
   xcrun simctl terminate booted "$id"
 done
-wait "$computer"
+wait "$computer" || { cat "$sites/ordinateur"; exit 1; }
+cat "$sites/ordinateur"
+# The same number was on both screens.
+grep -qxF "number $(cat "$essai/nombre")" "$sites/ordinateur"
 echo 'iOS test OK'
