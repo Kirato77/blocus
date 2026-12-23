@@ -321,8 +321,9 @@ try {
   await click('Gmail : nouvelle conversation')
   await sees('Gmail : même conversation')
   await page.evaluate(`mobile.ai.app = { id: 'com.android.settings', label: 'Réglages' }; true`)
-  await click('Expliquer avec l’IA')
-  await until(() => onTop().includes('com.android.settings'), 'the open conversation did not come back')
+  // On a tablet, Android closes the split screen of an app that was killed (above) late, at times over the one just opened.
+  const again = async () => { await click('Expliquer avec l’IA'); await wait(3000); return onTop().includes('com.android.settings') }
+  assert.ok(await again() || await again(), 'the open conversation did not come back')
   back()
   await until(() => onTop().includes(id), 'Blocus did not come back')
   await until(() => page.evaluate('document.hasFocus()'), 'Blocus has no focus')
