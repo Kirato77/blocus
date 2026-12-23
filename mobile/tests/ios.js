@@ -134,6 +134,7 @@
       await sees('Énoncé copié')
       click('Ajuster le cadre')
       await until(() => document.querySelector('.cut-frame.current')?.offsetWidth > 0, 'no frame on the page')
+      same(document.activeElement.textContent, 'Valider', 'a list opens by itself over the page')
       await shot('06-stylet-cadre')
       click('Valider')
       await until(() => data.courses[0].academy.exercises.find(item => item.id === 'tp').cuts?.length === 1, 'the frame was not kept')

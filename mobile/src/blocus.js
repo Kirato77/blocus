@@ -727,6 +727,7 @@
       const [before, after] = [button('‹', () => turn(-1), { ariaLabel: 'Page précédente' }), button('›', () => turn(1), { ariaLabel: 'Page suivante' })]
       const pieces = element('span', { className: 'cut-pieces' })
       const remove = button('Retirer ce morceau', () => { frames.splice(current, 1); current = Math.max(0, current - 1); show() })
+      // « Valider » takes the focus: iOS unfolds a list that gets it when the dialog opens.
       const dialog = element('dialog', { className: 'viewer cut' },
         element('header', {}, ...(paths.length > 1 ? [files] : [element('strong', {}, paths[0].split('/').pop())]), before, count, after, element('span', { className: 'cut-space' }), pieces,
           button('+ Morceau', () => {
@@ -735,7 +736,7 @@
             frames.push({ path, page, x, w, y: below > 0.8 ? 0.05 : below, h: 0.15 })
             current = frames.length - 1
             show()
-          }), remove, button('Annuler', () => dialog.close()), button('Valider', () => { result = frames; dialog.close() }, { className: 'btn primary' })),
+          }), remove, button('Annuler', () => dialog.close()), button('Valider', () => { result = frames; dialog.close() }, { className: 'btn primary', autofocus: true })),
         content)
 
       const place = () => {

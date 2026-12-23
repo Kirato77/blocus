@@ -3086,7 +3086,7 @@
     // The app the student writes in, among those of the device. Gives false when nothing was chosen.
     async function chooseNotesApp() {
       const apps = await mobile.pen.apps()
-      const choice = h('select', { 'aria-label': 'App', autofocus: true }, h('option', { value: '' }, 'Aucune : je l’ouvre moi-même'),
+      const choice = h('select', { 'aria-label': 'App' }, h('option', { value: '' }, 'Aucune : je l’ouvre moi-même'),
         apps.map(app => h('option', { value: app.id, selected: app.id === mobile.pen.app?.id }, app.label)))
       if (await modal([h('h2', {}, 'Dans quelle app écris-tu ?'), h('p', { class: 'muted small' }, 'Nebo, Goodnotes, Samsung Notes… Blocus l’ouvrira après avoir copié l’énoncé.'), choice, dialogButtons('Annuler', 'Choisir')]) !== 'ok') return false
       const app = apps.find(item => item.id === choice.value)
