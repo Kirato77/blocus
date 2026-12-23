@@ -274,10 +274,12 @@ try {
   await goTo('#/cours/ESSAI1', 'Tout télécharger')
   await click('Tout télécharger')
   // The native bar over the site: its button is not in the page.
-  // Removed first: a failed reading would leave the previous one. Android lists the bar behind the page too: it is in front once the page is gone.
+  // uiautomator lists the bar even while the page covers it: the order of the views tells which one is in front.
   const bar = () => {
-    const screen = shell('rm -f /sdcard/ecran.xml; uiautomator dump /sdcard/ecran.xml > /dev/null 2>&1; cat /sdcard/ecran.xml 2> /dev/null || true')
-    return screen.includes('text="Academy"') ? null : screen.match(/text="Terminé"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/i)?.slice(1).map(Number)
+    const views = shell('dumpsys', 'activity', id)
+    if (views.indexOf('SitePanel{') < views.indexOf('CapacitorWebView{')) return null
+    return shell('rm -f /sdcard/ecran.xml; uiautomator dump /sdcard/ecran.xml > /dev/null 2>&1; cat /sdcard/ecran.xml 2> /dev/null || true')
+      .match(/text="Terminé"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/i)?.slice(1).map(Number)
   }
   await until(bar, 'the login page did not come up')
   assert.equal(await page.evaluate(`window.capacitorExports.registerPlugin('Natif').evaluate({ script: 'location.pathname' }).then(answer => answer.value)`), '/login/ecole', 'the page shown is not the one to log in on')
