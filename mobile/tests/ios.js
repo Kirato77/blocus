@@ -20,7 +20,8 @@
     await note(`${name}.ecran`)
     await until(() => Filesystem.stat({ path: `essai/${name}.ecran`, directory: 'LIBRARY' }).then(() => false, () => true), `no screenshot of ${name}`, 60)
   }
-  const sees = (wanted, seconds) => until(() => document.body.innerText.toLowerCase().includes(wanted.toLowerCase()), `« ${wanted} » is not on the screen`, seconds)
+  const shows = wanted => document.body.innerText.toLowerCase().includes(wanted.toLowerCase())
+  const sees = (wanted, seconds) => until(() => shows(wanted), `« ${wanted} » is not on the screen`, seconds)
   const click = (label, within = document) => {
     const all = [...within.querySelectorAll('button, a, summary')].filter(item => item.checkVisibility())
     const found = all.find(item => item.textContent.trim() === label) ?? all.find(item => item.textContent.includes(label))
@@ -41,6 +42,16 @@
     const input = document.querySelector(selector)
     input.files = files.files
     input.dispatchEvent(new Event('change'))
+  }
+  // The simulator's network can stay without an answer for a minute. Blocus says so after 45 s, and the student asks again.
+  const ask = async (label, wanted) => {
+    for (let tries = 3; tries; tries--) {
+      click(label)
+      await wait(500)
+      await until(() => shows(wanted) || shows('site inaccessible'), `neither « ${wanted} » nor an explanation is on the screen`, 100)
+      if (shows(wanted)) return
+    }
+    throw new Error(`« ${wanted} »: the site never answered`)
   }
   const goTo = async (hash, wanted) => { location.hash = hash; await sees(wanted) }
   const same = (value, wanted, message) => { if (value !== wanted) throw new Error(`${message}: ${JSON.stringify(value)}`) }
@@ -201,12 +212,11 @@
       fill('input[placeholder="https://…"]', 'https://localhost:8444')
       await until(() => document.querySelector('#save-state').textContent === 'Enregistré', 'nothing says that it is saved')
       await goTo('#/cours/ESSAI1', 'Tout télécharger')
-      click('Tout télécharger')
-      await sees('1 nouveau fichier trouvé en ligne', 60)
+      await ask('Tout télécharger', '1 nouveau fichier trouvé en ligne')
       await sees(exam)
       await shot('11-examens')
       click('Ajouter la sélection et télécharger')
-      await until(() => window.blocusMobile.present('ESSAI1', `Anciens examens/${exam}.pdf`), 'the exam was not downloaded')
+      await until(() => window.blocusMobile.present('ESSAI1', `Anciens examens/${exam}.pdf`), 'the exam was not downloaded', 90)
       const Natif = registerPlugin('Natif')
       const closed = Natif.showSite({ host: 'localhost' })
       await wait(1500)
@@ -215,8 +225,7 @@
       await closed
       await goTo('#/reglages', 'Importer mes cours depuis Moodle')
       fill('input[name="platform"]', 'https://localhost:8444')
-      click('Lister mes cours')
-      await sees('Arbres & graphes', 30)
+      await ask('Lister mes cours', 'Arbres & graphes')
     },
   }
 

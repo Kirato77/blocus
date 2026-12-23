@@ -16,7 +16,7 @@ xcrun simctl keychain booted add-root-cert "$sites/cert.pem"
 for part in 1 2 3 4; do
   [ "$part" = 3 ] && xcrun simctl ui booted appearance dark
   xcrun simctl launch booted "$id"
-  for _ in $(seq 240); do
+  for _ in $(seq 720); do
     for wanted in "$essai"/*.ecran; do
       [ -e "$wanted" ] || continue
       xcrun simctl io booted screenshot "$here/ecrans/ios-$(basename "$wanted" .ecran).png" 2>/dev/null
