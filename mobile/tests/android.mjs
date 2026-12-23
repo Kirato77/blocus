@@ -316,6 +316,8 @@ try {
   assert.match(shell('dumpsys', 'activity', 'activities'), /act=android\.intent\.action\.SEND typ=application\/pdf[^\n]*pkg=com\.google\.android\.gm[^\n]*clip=/, 'the course file did not go along')
   shell('am', 'force-stop', 'com.google.android.gm')
   shell('am', 'start', '-n', `${id}/.MainActivity`)
+  // On a tablet, Android takes a moment to give Blocus the whole screen back.
+  await wait(3000)
   await click('Gmail : nouvelle conversation')
   await sees('Gmail : même conversation')
   await page.evaluate(`mobile.ai.app = { id: 'com.android.settings', label: 'Réglages' }; true`)
