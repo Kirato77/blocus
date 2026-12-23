@@ -166,8 +166,8 @@
       .task input[type="date"] { margin-left: 0; }
       .panel:has(> .calendar) { padding: 14px 10px; }
       .calendar { gap: 3px; }
-      .cell { padding: 6px 4px; }
-      .cell .line { font-size: .69rem; gap: 3px; letter-spacing: -.02em; }
+      .cell { padding: 6px 2px 6px 3px; }
+      .cell .line { font-size: .69rem; gap: 2px; letter-spacing: -.02em; }
       .cell .dot { width: 6px; height: 6px; }
       .exam-chip { padding: 1px 3px; }
     }
@@ -205,6 +205,12 @@
     .share-head .muted { margin-left: auto; }
     .share .chapters { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
     .cell .plan-line { color: var(--muted); }
+    /* The count stays whole; the course's name gives way. */
+    .plan-line .name { overflow: hidden; text-overflow: ellipsis; }
+    .plan-line b { flex: none; font-weight: 650; }
+    .plan-line.missed .dot { background: none; box-shadow: inset 0 0 0 1.5px var(--c); }
+    .done-list { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: .9rem; }
+    .done-list .pill { margin-left: 6px; }
     /* Academy */
     .academy-nav select, .academy-nav input[type="search"] { width: 100%; margin-bottom: 6px; }
     .academy-nav input[type="search"] { background: var(--surface); border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px; }
@@ -498,7 +504,7 @@
     function blankCourse(code = '') {
       return { code, title: '', hue: Math.round((data?.courses.length ?? 0) * 137.5 % 360), exams: [], skip: false,
         material: '', rules: '', method: '', notes: '', links: [], pages: [], files: [], ignored: [], tasks: [],
-        academy: { concepts: [], exercises: [] }, academyState: {} }
+        academy: { concepts: [], exercises: [] }, academyState: {}, planned: {} }
     }
 
     function normalize(value) {
@@ -512,6 +518,7 @@
           tasks: list(course.tasks).filter(task => task && typeof task.text === 'string'),
           academy: normalizeAcademy(course.academy),
           academyState: course.academyState && typeof course.academyState === 'object' && !Array.isArray(course.academyState) ? course.academyState : {},
+          planned: Object.fromEntries(Object.entries(course.planned ?? {}).filter(([date, count]) => validDate(date) && Number.isInteger(count))),
         })),
       }
     }
@@ -626,7 +633,7 @@
       done: course.tasks.filter(task => task.done).length, total: course.tasks.length,
       undated: course.tasks.filter(task => !task.done && !task.date).length,
     })
-    const bar = (done, total) => h('div', { class: 'bar' }, h('span', { style: `width: ${total ? done / total * 100 : 0}%` }))
+    const bar = (done, total) => h('div', { class: 'bar' }, h('span', { style: `width: ${total ? Math.min(done / total, 1) * 100 : 0}%` }))
     const examLine = exam => [exam.time, exam.kind, exam.place].filter(Boolean).join(' · ')
 
     // ---------- Tasks ----------
@@ -731,11 +738,13 @@
 
       const chip = (value, label, warn) => h('span', { class: `chip${warn ? ' warn' : ''}` }, h('strong', {}, value), label)
       const tomorrowShares = [...(plan.days.get(tomorrow)?.values() ?? [])]
+      const tomorrowReviews = active().reduce((sum, course) => sum + reviewsOn(course, tomorrow), 0)
       const tomorrowTasks = open.filter(item => item.task.date === tomorrow).length
       const tomorrowLine = [
         ...active().flatMap(course => examOn(course, tomorrow).map(() => `examen ${course.code}`)),
         plan.eves.has(tomorrow) && `veille de ${plan.eves.get(tomorrow).code}`,
         ...tomorrowShares.map(({ course, items }) => `${course.code} · ${plural(items.length, 'fiche')}`),
+        tomorrowReviews && plural(tomorrowReviews, 'révision'),
         tomorrowTasks && plural(tomorrowTasks, 'tâche'),
       ].filter(Boolean)
 
@@ -800,12 +809,62 @@
 
     // ---------- Calendar ----------
 
+    // One day, course by course: sheets asked for, sheets first studied, reviews (done for a past day, waiting otherwise).
+    // A course skipped since then keeps its past.
+    function dayWork(plan, date) {
+      const now = today()
+      return sortedCourses().map(course => ({
+        course,
+        goal: date < now ? course.planned[date] ?? 0 : plan.days.get(date)?.get(course.code)?.items.length ?? 0,
+        done: date > now ? 0 : studiedOn(course, date).length,
+        reviews: date < now ? reviewedOn(course, date).length : course.skip ? 0 : reviewsOn(course, date),
+      })).filter(entry => entry.goal || entry.done || entry.reviews)
+    }
+    const workText = ({ goal, done, reviews }, date) => [
+      date > today() ? goal && `${plural(goal, 'fiche')} prévue${goal > 1 ? 's' : ''}`
+        : goal ? `${done} fiche${done > 1 ? 's' : ''} sur ${goal}` : done && plural(done, 'fiche'),
+      reviews && `${plural(reviews, 'révision')}${date < today() ? '' : ' à faire'}`,
+    ].filter(Boolean).join(', ')
+
+    // What was done that day, sheet by sheet, and what became of the rest.
+    function workRow(course, goal, date) {
+      const studied = studiedOn(course, date)
+      const reviewed = reviewedOn(course, date)
+      const past = date < today()
+      if (!studied.length && !reviewed.length && !(past && goal)) return null
+      const sheets = new Map(sheetOrder(course).map(item => [item[1].id, item]))
+      const rows = ids => {
+        const known = [...sheets.keys()].filter(id => ids.includes(id))
+        return [
+          h('ul', { class: 'done-list' }, known.map(id => h('li', {},
+            h('button', { type: 'button', class: 'link-btn', onclick: () => openSheets(course, { kind: sheets.get(id)[0], id }) }, inline(sheets.get(id)[1].title)),
+            stateOf(course, id).status === 'revoir' && h('span', { class: 'pill' }, 'à revoir')))),
+          known.length < ids.length && h('p', { class: 'muted small' }, `${plural(ids.length - known.length, 'fiche')} supprimée${ids.length - known.length > 1 ? 's' : ''} depuis.`)]
+      }
+      const left = past ? goal - studied.length : 0
+      // Spread only if a day was left before an exam.
+      const spread = !course.skip && exams(course).some(exam => exam.date > addDays(date, 1))
+      return h('div', { class: 'share', ...color(course) },
+        h('div', { class: 'share-head' }, h('span', { class: 'tag' }, course.code),
+          h('span', {}, [(studied.length || goal > 0) && (goal ? `${studied.length} fiche${studied.length > 1 ? 's' : ''} sur ${goal}` : plural(studied.length, 'nouvelle fiche', 'nouvelles fiches')),
+            reviewed.length && plural(reviewed.length, 'révision')].filter(Boolean).join(' · '))),
+        goal > 0 && bar(studied.length, goal),
+        studied.length > 0 && rows(studied),
+        reviewed.length > 0 && [h('p', { class: 'muted small' }, 'Révisées'), rows(reviewed)],
+        left > 0 && h('p', { class: 'muted small' }, left > 1
+          ? `${left} fiches non faites${spread ? ', réparties sur les jours suivants' : ''}.`
+          : `1 fiche non faite${spread ? ', reprise dans les jours suivants' : ''}.`))
+    }
+
     function renderCalendar() {
       const now = today()
       const dates = active().flatMap(course => exams(course).map(exam => exam.date)).sort()
       const last = dates.at(-1) && dates.at(-1) > now ? dates.at(-1) : addDays(now, 27)
       const monday = date => addDays(date, -((parse(date).getDay() + 6) % 7))
-      const start = monday(now)
+      const firstDay = data.courses.flatMap(course => [...Object.keys(course.planned), ...Object.values(course.academyState).map(firstSeen)]).filter(validDate).sort()[0] ?? now
+      const oldest = firstDay < now ? monday(firstDay) : monday(now)
+      const back = addDays(monday(now), -28 * (ui.monthsBack ?? 0))
+      const start = back < oldest ? oldest : back
       const end = addDays(monday(last), 6)
       if (!ui.day || ui.day < start || ui.day > end) ui.day = now
       const tasks = allTasks()
@@ -815,17 +874,20 @@
         const examsToday = active().flatMap(course => examOn(course, date).map(exam => ({ course, exam })))
         const dayTasks = tasks.filter(item => item.task.date === date)
         const label = format(date, { weekday: 'long', day: 'numeric', month: 'long' })
+        const work = dayWork(plan, date)
+        const reviews = work.reduce((sum, entry) => sum + entry.reviews, 0)
         cells.push(h('button', {
           type: 'button', class: `cell${date < now ? ' past' : ''}${date === now ? ' today' : ''}`,
           'aria-pressed': String(date === ui.day), 'data-key': `day-${date}`,
-          'aria-label': `${label}, ${examsToday.length ? `examen ${examsToday.map(item => item.course.code).join(', ')}, ` : ''}${plural(dayTasks.length, 'tâche')}`,
+          'aria-label': `${label}, ${examsToday.length ? `examen ${examsToday.map(item => item.course.code).join(', ')}, ` : ''}${work.map(entry => `${entry.course.code} ${workText(entry, date)}, `).join('')}${plural(dayTasks.length, 'tâche')}`,
           onclick: () => update(() => { ui.day = date }),
         },
           h('span', { class: 'num' }, date.endsWith('-01') || date === start ? format(date, { day: 'numeric', month: 'short' }) : format(date, { day: 'numeric' })),
           examsToday.map(({ course, exam }) => h('span', { class: 'exam-chip', ...color(course) }, [course.code, exam.time?.split('–')[0]].filter(Boolean).join(' · '))),
           plan.eves.has(date) && h('span', { class: 'line plan-line', ...color(plan.eves.get(date)) }, h('span', { class: 'dot' }), h('span', {}, `Révision ${plan.eves.get(date).code}`)),
-          [...(plan.days.get(date)?.values() ?? [])].map(({ course, items }) => h('span', { class: 'line plan-line', ...color(course), title: `${course.code} · ${plural(items.length, 'fiche')} prévue${items.length > 1 ? 's' : ''}` },
-            h('span', { class: 'dot' }), h('span', {}, `${course.code} · ${items.length}`))),
+          work.filter(entry => entry.done || entry.goal).map(entry => h('span', { class: `line plan-line${date < now && !entry.done ? ' missed' : ''}`, ...color(entry.course), title: `${entry.course.code} · ${workText(entry, date)}` },
+            h('span', { class: 'dot' }), h('span', { class: 'name' }, entry.course.code), h('b', {}, date > now ? entry.goal : entry.goal ? `${entry.done}/${entry.goal}` : entry.done))),
+          reviews > 0 && h('span', { class: 'line plan-line' }, h('span', { class: 'name' }, 'Révisions'), h('b', {}, reviews)),
           dayTasks.slice(0, 3).map(({ course, task }) => h('span', { class: `line${task.done ? ' done' : ''}`, ...color(course) },
             h('span', { class: 'dot' }), h('span', {}, task.text))),
           dayTasks.length > 3 && h('span', { class: 'more' }, `+ ${dayTasks.length - 3}`),
@@ -833,9 +895,20 @@
       }
       const examsOfDay = active().flatMap(course => examOn(course, ui.day).map(exam => ({ course, exam })))
       const planned = ui.day >= now ? planDay(plan, ui.day, false).flat().filter(Boolean) : []
+      const work = dayWork(plan, ui.day)
+      const log = ui.day <= now ? sortedCourses().map(course => workRow(course, work.find(entry => entry.course === course)?.goal ?? 0, ui.day)).filter(Boolean) : []
+      const toReview = ui.day >= now ? active().map(course => ({ course, count: reviewsOn(course, ui.day) })).filter(entry => entry.count) : []
+      const week = [0, 1, 2, 3, 4, 5, 6].map(count => addDays(now, -count))
+      const total = (days, list) => data.courses.reduce((sum, course) => sum + days.reduce((count, date) => count + list(course, date).length, 0), 0)
+      const sheets = active().flatMap(course => sheetOrder(course).map(([, entry]) => stateOf(course, entry.id)))
       return h('div', {},
         h('section', { class: 'panel' },
-          h('p', { class: 'muted small', style: 'margin-bottom: 8px' }, 'Le chiffre après un cours : les fiches que le plan prévoit ce jour-là.'),
+          sheets.length > 0 && h('p', { class: 'small', style: 'margin-bottom: 4px' }, h('strong', {}, '7 derniers jours · '),
+            `${plural(total(week, studiedOn), 'nouvelle fiche', 'nouvelles fiches')}, ${plural(total(week, reviewedOn), 'révision')}. En tout, ${sheets.filter(state => state.status).length} fiches étudiées sur ${sheets.length}.`),
+          h('p', { class: 'muted small', style: 'margin-bottom: 8px' }, 'Jours passés : fiches faites / conseillées. Jours à venir : fiches prévues. Ce qui n’est pas fait est réparti sur les jours suivants.'),
+          (start > oldest || ui.monthsBack > 0) && h('div', { class: 'actions', style: 'margin: 0 0 8px' },
+            start > oldest && h('button', { type: 'button', class: 'btn', 'data-key': 'weeks-back', onclick: () => update(() => { ui.monthsBack = (ui.monthsBack ?? 0) + 1 }) }, 'Semaines précédentes'),
+            ui.monthsBack > 0 && h('button', { type: 'button', class: 'link-btn', onclick: () => update(() => { ui.monthsBack = 0 }) }, 'Revenir à cette semaine')),
           h('div', { class: 'calendar' },
             ['Lun.', 'Mar.', 'Mer.', 'Jeu.', 'Ven.', 'Sam.', 'Dim.'].map(day => h('span', { class: 'head', 'aria-hidden': 'true' }, day)),
             cells)),
@@ -846,6 +919,11 @@
               h('button', { type: 'button', class: 'link-btn', onclick: () => openCourse(course) }, 'le cours'),
               course.academy.concepts.length > 0 && [' · ', h('button', { type: 'button', class: 'link-btn', onclick: () => openSheets(course) }, 'les fiches')]))),
           planned.length > 0 && h('div', { class: 'stack', style: 'gap: 8px' }, h('h3', {}, 'Fiches prévues'), planned),
+          toReview.length > 0 && h('div', { class: 'stack', style: 'gap: 8px' }, h('h3', {}, 'À réviser'),
+            toReview.map(({ course, count }) => h('div', { class: 'share', ...color(course) }, h('div', { class: 'share-head' }, h('span', { class: 'tag' }, course.code), h('span', {}, plural(count, 'fiche')),
+              ui.day === now && h('button', { type: 'button', class: 'btn', style: 'margin-left: auto', onclick: () => update(() => reviewDue(course, dueItems(course))) }, 'Réviser')))),
+            ui.day > now && h('p', { class: 'muted small' }, 'Ce nombre suit tes réponses : une fiche réussie revient plus tard, une fiche ratée tout de suite.')),
+          log.length > 0 && h('div', { class: 'stack', style: 'gap: 8px' }, h('h3', {}, ui.day === now ? 'Déjà fait aujourd’hui' : 'Suivi du jour'), log),
           taskList(tasks.filter(item => item.task.date === ui.day), 'Aucune tâche ce jour-là.'),
           addTaskForm({ date: ui.day })))
     }
@@ -1469,6 +1547,7 @@
         // Sheets may come from login-only slides: they are shared on purpose, with « Exporter les fiches ».
         course.academy = { concepts: [], exercises: [] }
         course.academyState = {}
+        course.planned = {}
       }
       saveFile('programme-blocus.json', 'application/json', JSON.stringify({ app: 'blocus', version: 2, data: program }, null, 1))
     }
@@ -1596,6 +1675,7 @@
     }
     function render() {
       if (!data) return
+      closeDays()
       setHeader()
       renderedOn = today()
       const active = [document.activeElement, changing].find(element => element && view.contains(element))
@@ -1733,13 +1813,13 @@
     // Called by the desktop app before its window closes: true once everything is written to the data folder.
     window.blocusBeforeQuit = async () => {
       // Twice: something typed while the first save was running still needs its own.
-      await flush()
+      if (dirty()) await flush()
       if (dirty()) await flush()
       return !(dirty() || conflict)
     }
     quitButton.addEventListener('click', async () => {
       if (!await ask({ title: 'Quitter Blocus ?', text: 'Ton travail est enregistré dans ton dossier. Relance l’app pour continuer.', ok: 'Quitter' })) return
-      await flush()
+      if (dirty()) await flush()
       // A failed or refused save keeps the app open: flush() already shows the error and how to fix it.
       if (dirty() || conflict) return
       await api('POST', '/api/quitter', {}).catch(() => {})
@@ -1842,6 +1922,10 @@
     const isDue = state => state.status === 'revoir' || (state.status === 'compris' && validDate(state.next) && state.next <= today())
     // The day a sheet was first studied (older states only know the last time).
     const firstSeen = state => state.first ?? state.seen
+    // The days a sheet came back for a review (older states only know the last one).
+    const reviewDays = state => list(state.reviews ?? (state.first && state.seen !== state.first ? [state.seen] : []))
+    const studiedOn = (course, date) => Object.keys(course.academyState).filter(id => firstSeen(stateOf(course, id)) === date)
+    const reviewedOn = (course, date) => Object.keys(course.academyState).filter(id => reviewDays(stateOf(course, id)).includes(date))
     const chaptersOf = course => [...new Set([...course.academy.concepts, ...course.academy.exercises].map(item => item.chapter || 'Sans chapitre'))]
     // Reading order: chapter by chapter, notions before exercises.
     const sheetOrder = course => chaptersOf(course).flatMap(chapter => [
@@ -1861,8 +1945,15 @@
       // A review after the exam is useless: the eve is the last one that helps.
       const exam = exams(course).find(item => item.date > today())
       if (exam && next >= exam.date && addDays(exam.date, -1) > today()) next = addDays(exam.date, -1)
-      course.academyState[id] = { status: ok ? 'compris' : 'revoir', interval, next, seen: today(), first: previous.status ? firstSeen(previous) ?? today() : today() }
+      const first = previous.status ? firstSeen(previous) ?? today() : today()
+      const reviews = first === today() ? [] : [...new Set([...reviewDays(previous), today()])]
+      course.academyState[id] = { status: ok ? 'compris' : 'revoir', interval, next, seen: today(), first, reviews }
     }
+
+    // Reviews known so far for a day to come; today also has the ones left over.
+    const reviewsOn = (course, date) => date === today() ? dueItems(course).length
+      : exams(course).length && exams(course).at(-1).date < date ? 0
+        : sheetOrder(course).filter(([, entry]) => stateOf(course, entry.id).next === date).length
 
     // Opens today's reviews: a quiz on the due notions, else the first due exercise.
     function reviewDue(course, due) {
@@ -1881,6 +1972,7 @@
 
     // Computed on every render from the exam dates and what is already studied, never stored, so a late
     // or early day is absorbed by the next ones. Sheets first studied today stay in today's share.
+    // Given a past day, it finds again what that day asked for: what was studied since then was still to do.
     function studyPlan(now = today()) {
       const daysOff = new Set(list(data.settings.daysOff))
       const examDays = new Set(active().flatMap(course => exams(course).map(exam => exam.date)))
@@ -1892,7 +1984,7 @@
         if (!exam || !order.length) continue
         const eve = addDays(exam.date, -1)
         if (eve >= now && !examDays.has(eve) && !eves.has(eve)) eves.set(eve, course)
-        const items = order.filter(([, entry]) => { const state = stateOf(course, entry.id); return !state.status || firstSeen(state) === now })
+        const items = order.filter(([, entry]) => { const state = stateOf(course, entry.id); return !state.status || firstSeen(state) >= now })
         if (items.length) entries.push({ course, exam, items })
       }
       const free = date => !examDays.has(date) && !daysOff.has(date) && !eves.has(date)
@@ -1913,7 +2005,7 @@
         const left = new Map(entries.map(entry => [entry, [...entry.items]]))
         for (const entry of entries) if (entry.deadline < now) share(days, now, entry.course).push(...left.get(entry).splice(0))
         const last = entries.at(-1)?.deadline
-        for (let date = now; last && date <= last; date = addDays(date, 1)) {
+        for (let date = now; last && date <= last && entries.some(entry => left.get(entry).length); date = addDays(date, 1)) {
           if (!free(date)) continue
           let used = 0
           for (const entry of entries) {
@@ -1934,6 +2026,22 @@
       const load = date => [...(days.get(date)?.values() ?? [])].reduce((sum, { items }) => sum + items.reduce((total, [kind]) => total + rate[kind], 0), 0)
       const heaviest = Math.max(0, ...[...days.keys()].filter(date => !(rushed.length && date === now)).map(load))
       return { days, eves, examDays, minutes: heaviest || minutes, late, rushed, planned: entries.length > 0, paced: entries.some(entry => entry.deadline >= now) }
+    }
+
+    // Each day that is over keeps the number of sheets it asked for, before new sheets or dates change the plan.
+    // Nothing is saved here (a window left open must not write by itself): the next change saves it.
+    function closeDays() {
+      const now = today()
+      const closed = data.courses.flatMap(course => Object.keys(course.planned)).filter(date => date < now).sort().at(-1)
+      const started = data.courses.flatMap(course => Object.values(course.academyState).map(firstSeen)).filter(validDate).sort()[0]
+      if (!closed && !started) return
+      const oldest = addDays(now, -60)
+      let date = closed ? addDays(closed, 1) : started
+      if (date < oldest) date = oldest
+      for (; date < now; date = addDays(date, 1)) {
+        const shares = studyPlan(date).days.get(date)
+        for (const course of active()) course.planned[date] = shares?.get(course.code)?.items.length ?? 0
+      }
     }
 
     const duration = minutes => minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${pad(minutes % 60)}` : ''}`
@@ -2750,9 +2858,9 @@
           h('button', { type: 'button', class: 'btn', onclick: () => go('create') }, 'Ajouter des fiches'),
           h('button', { type: 'button', class: 'btn', onclick: () => exportAcademy(course) }, 'Exporter les fiches'),
           Object.keys(course.academyState).length > 0 && h('button', { type: 'button', class: 'link-btn small', onclick: () => {
-            const kept = course.academyState
-            update(() => { course.academyState = {} })
-            toast('Progression remise à zéro.', () => update(() => { course.academyState = kept }))
+            const { academyState, planned } = course
+            update(() => Object.assign(course, { academyState: {}, planned: {} }))
+            toast('Progression remise à zéro.', () => update(() => Object.assign(course, { academyState, planned })))
           } }, 'Remettre ma progression à zéro')))
     }
 

@@ -129,9 +129,33 @@ try {
   assert.deepEqual(added, [[2400, 'Le second'], [2400, 'Le schéma']], 'the pictures added are not shown after a reload')
   assert.ok(existsSync(join(folder, 'TEST102', 'Images', 'Schéma 1.png')) && existsSync(join(folder, 'TEST102', 'Images', 'Schéma 1-2.png')))
 
+  // The calendar keeps what each past day asked for and what was done, whatever is added later; a day without Blocus counts too.
+  const past = await evaluate(`(() => {
+    const course = data.courses[0], kept = structuredClone(course), sheet = id => ({ id, title: id, chapter: 'A' })
+    const days = [-3, -2, -1].map(count => addDays(today(), count))
+    const state = date => ({ status: 'compris', interval: 2, next: addDays(today(), 1), seen: date, first: date })
+    Object.assign(course, { exams: [{ date: addDays(today(), 3) }], planned: {}, academyState: { a: state(days[0]), b: state(days[2]) }, academy: normalizeAcademy({ concepts: ['a', 'b'].map(sheet) }) })
+    data = normalize(data)
+    ui.view = 'calendar'
+    ui.monthsBack = 1
+    render()
+    data.courses[0].academy.concepts.push(...['c', 'd', 'e', 'f'].map(sheet))
+    mark(data.courses[0], 'a', true)
+    mark(data.courses[0], 'c', true)
+    render()
+    const labels = [...days, today()].map(date => document.querySelector('[data-key="day-' + date + '"]').getAttribute('aria-label'))
+    const result = { labels, studied: studiedOn(data.courses[0], today()), reviewed: reviewedOn(data.courses[0], today()) }
+    data.courses[0] = kept
+    ui.monthsBack = 0
+    return result
+  })()`)
+  for (const [index, wanted] of ['1 fiche sur 2', '0 fiche sur 1', '1 fiche sur 1', '1 fiche sur '].entries()) assert.ok(past.labels[index].includes(wanted), `the calendar does not tell « ${wanted} »: ${JSON.stringify(past)}`)
+  assert.deepEqual([past.studied, past.reviewed], [['c'], ['a']], 'a review counts as a new sheet, or is lost')
+
   // The full export carries the pictures; imported where they are missing, they come back. « Partager mon programme » has none.
-  const exported = await evaluate(`(async () => { let saved; saveFile = (name, type, content) => { saved = content }; await exportAll(); const all = saved; shareProgram(); return [all, saved] })()`)
+  const exported = await evaluate(`(async () => { data.courses[0].planned = { '2001-02-03': 4 }; let saved; saveFile = (name, type, content) => { saved = content }; await exportAll(); const all = saved; shareProgram(); return [all, saved] })()`)
   assert.ok(exported[0].includes('"images"') && !exported[1].includes('Images/'), 'pictures must be in the export and not in the shared programme')
+  assert.ok(exported[0].includes('2001-02-03') && !exported[1].includes('2001-02-03'), 'the day-by-day record must be in the export and not in the shared programme')
   rmSync(join(folder, 'TEST102', 'Images'), { recursive: true })
   await evaluate(`(() => { const files = new DataTransfer(); files.items.add(new File([${JSON.stringify(exported[0])}], 'export.json')); const input = document.querySelector('#import-file'); input.files = files.files; input.dispatchEvent(new Event('change')) })()`)
   assert.ok(await until(() => evaluate(`Boolean(document.querySelector('dialog .danger'))`), 10), 'the import did not ask first')

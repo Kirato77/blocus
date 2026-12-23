@@ -92,6 +92,7 @@ Tes données ne sont jamais touchées par une mise à jour.
 - **Aujourd'hui** : la prochaine chose à faire, les fiches du jour et le temps qu'elles demandent, les révisions et tes tâches.
 - **Plan de révision** : la matière répartie jusqu'à la veille de chaque examen, recalculée chaque jour selon ta progression. Tu règles le temps par fiche, le nombre d'heures maximum et les jours de repos.
 - **Calendrier** des examens, échéances et tâches, avec un export vers ton agenda (.ics).
+  - **Suivi** : pour chaque jour passé, les fiches faites sur celles conseillées, et les révisions. Clique sur un jour pour la liste. Ce que tu n'as pas fait est réparti sur les jours suivants, pas entassé sur le lendemain.
 - **Cours** : dates, consignes, liens, notes, tâches et fichiers du cours. Un PDF s'ouvre dans une fenêtre de Blocus ; un Word, un PowerPoint ou un zip, dans le programme habituel de ton PC.
 - **Fiches de révision** (onglet Academy) : l'essentiel, une intuition, l'énoncé exact, un exemple, les pièges et des questions de rappel. Tu as aussi des quiz, des révisions espacées, et des démonstrations et exercices à dévoiler étape par étape.
   - Une fiche peut contenir des images : voir [Images dans les fiches](#images-dans-les-fiches).
