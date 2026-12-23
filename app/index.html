@@ -455,12 +455,14 @@
       field.addEventListener('input', () => drafts.set(key, field.value))
       return field
     }
-    // Every key pressed in a date is already a change: the page is drawn again once the date is complete.
+    // Every key pressed in a date is already a change, and so is every turn of an iPhone's wheels: the page is drawn again
+    // once the date is complete.
+    const wheels = CSS.supports('-webkit-touch-callout', 'none')
     function dateField(value, set, props) {
       let typing = false
       return h('input', { type: 'date', min: '2000-01-01', max: '2999-12-31', value, ...props,
         onkeydown: () => { typing = true },
-        onpointerdown: () => { typing = false },
+        onpointerdown: () => { typing = wheels },
         onchange: event => {
           const date = event.target.value
           if (date && !validDate(date)) return

@@ -237,7 +237,28 @@ npm run serve    # la même app dans ton navigateur, sans fenêtre
 npm test         # tests du serveur, de la recherche de fichiers (sous Linux, avec Chrome ou Chromium) et des signatures de mise à jour
 npm run dist     # construit le fichier de ton système dans dist/ (le .dmg demande un Mac)
 npm run smoke -- dist/blocus-linux-x64.AppImage   # la lance comme un nouvel utilisateur
+npm run smoke -- node_modules/.bin/electron . --ozone-platform=headless   # sans construire, ni ouvrir de fenêtre (Linux)
 ```
+
+Aucun bundler ni framework : les fichiers sont ceux que l'app exécute.
+
+| Fichier | Rôle |
+| --- | --- |
+| `app/index.html` | toute l'interface : données, calendrier, plan, fiches, quiz, IA. Chaque changement modifie `data`, enregistre, puis redessine la page (`update`, `render`) |
+| `app/server.mjs` | serveur local : dossier Blocus, sauvegardes, téléchargements, fenêtre de connexion, `claude` et `codex` |
+| `app/desktop.mjs` | fenêtre Electron, menus, fermeture sans perte, mises à jour |
+| `app/sites.mjs` | recherche des fichiers sur Moodle, un site de partage ou la page d'un prof (PC et téléphone) |
+| `app/course-text.mjs` | texte des cours donné à l'IA (PC et téléphone) |
+| `app/update.mjs` | signature des mises à jour |
+| `mobile/src/blocus.js` | les mêmes requêtes `/api/*`, sur le stockage du téléphone |
+| `scripts/`, `mobile/tests/` | tests des vraies apps, avec de faux sites et une fausse IA |
+
+Tout tient dans `blocus.json` : `settings` et `courses`. Dans un cours :
+- `academy` contient les fiches ;
+- `academyState` note, par fiche, le premier jour d'étude (`first`), les révisions (`reviews`) et la prochaine (`next`) ;
+- `planned` garde le nombre de fiches que le plan demandait chaque jour passé.
+
+Le plan à venir n'est jamais enregistré : il se recalcule à chaque affichage. Ce qui est lu est vérifié champ par champ (`normalize`), et un champ inconnu est conservé (sauf dans une fiche).
 
 Les apps pour téléphone sont dans `mobile/` : la même page (`app/index.html`), avec un adaptateur (`mobile/src/blocus.js`) qui répond aux requêtes `/api/*` à la place du serveur, dans [Capacitor](https://capacitorjs.com). Il faut Node.js 24, et Android Studio ou Xcode.
 
