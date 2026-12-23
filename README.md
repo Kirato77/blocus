@@ -15,9 +15,9 @@ Gratuit, sans compte, et il marche même hors ligne.
 
 **[Télécharger](#télécharger)** · [Ce qu'il fait](#ce-que-blocus-fait-pour-toi) · [Questions fréquentes](#questions-fréquentes) · [Guide](docs/guide.md) · [English](#english)
 
-<a href="docs/blocus.mp4"><img src="docs/images/demo.gif" width="860" alt="Démonstration de Blocus. Le plan du jour propose la fiche à étudier. Une fiche de biologie s'ouvre avec le schéma de la mitose. L'IA l'explique et cite la page 4 des slides. Des slides deviennent des fiches. Sur une tablette, un exercice de mécanique se résout au stylet."></a>
+<a href="https://kirato77.github.io/blocus/"><img src="docs/images/demo.gif" width="860" alt="Démonstration de Blocus. Le plan du jour propose la fiche à étudier. Une fiche de biologie s'ouvre avec le schéma de la mitose. L'IA l'explique et cite la page 4 des slides. Des slides deviennent des fiches. Sur une tablette, un exercice de mécanique se résout au stylet."></a>
 
-[Voir la vidéo complète (45 secondes, sans son)](docs/blocus.mp4)
+[Voir la vidéo complète (45 secondes, sans son)](https://kirato77.github.io/blocus/)
 
 </div>
 
