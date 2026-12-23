@@ -23,6 +23,10 @@
     [data-theme="light"] { color-scheme: light; }
     [data-theme="dark"] { color-scheme: dark; }
     .c { --c: light-dark(hsl(var(--h) 50% 36%), hsl(var(--h) 60% 72%)); }
+    /* The same hues, with a lightness that keeps every one of them readable (yellow and green on white, blue on black). */
+    @supports (color: oklch(from red min(l, .5) c h)) {
+      .c { --c: light-dark(oklch(from hsl(var(--h) 50% 36%) min(l, .47) c h), oklch(from hsl(var(--h) 60% 72%) max(l, .71) c h)); }
+    }
 
     * { box-sizing: border-box; }
     body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
@@ -96,7 +100,7 @@
     .exam-row { width: 100%; display: grid; grid-template-columns: 3.2rem minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 10px 0; border: 0; border-top: 1px solid var(--line); background: none; text-align: left; }
     .exam-row:first-of-type { border-top: 0; }
     .exam-row .bar { grid-column: 2 / -1; }
-    .exam-row.skipped { opacity: .5; }
+    .exam-row.skipped { opacity: .8; }
     .when { font-size: .8rem; color: var(--muted); white-space: nowrap; }
     .day-badge { display: grid; justify-items: center; line-height: 1.1; }
     .day-badge strong { font-size: 1.15rem; font-weight: 650; }
@@ -126,7 +130,7 @@
     .course-item:hover { background: var(--surface); border-color: var(--line); }
     .course-item[aria-pressed="true"] { background: var(--surface); border-color: var(--line); box-shadow: inset 3px 0 0 var(--c); }
     .course-item .bar { grid-column: 2; margin-top: 4px; }
-    .course-item.skipped { opacity: .5; }
+    .course-item.skipped { opacity: .8; }
     .course-item .info { min-width: 0; }
     .course-item .info strong { display: block; font-size: .9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .detail-head { display: grid; gap: 4px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
@@ -365,8 +369,9 @@
     const view = document.querySelector('#view')
     const statusLine = document.querySelector('#status')
     const storageKey = 'blocus-v2'
-    const downloads = {}
-    const localFiles = {}
+    // Without a prototype: a course may be called « constructor ».
+    const downloads = Object.create(null)
+    const localFiles = Object.create(null)
     const moodleImport = {}
     let data = null
     let serverRoot = null
@@ -388,7 +393,7 @@
     ui.view ??= 'today'
     ui.day = null
     ui.editing = null
-    ui.openChapters = {}
+    ui.openChapters = Object.create(null)
     ui.search = ''
     try { ui.quiz = JSON.parse(sessionStorage.getItem('blocus-quiz')) } catch {}
 
@@ -402,7 +407,8 @@
     const daysBetween = (from, to) => Math.round((parse(to) - parse(from)) / 864e5)
     const today = () => iso(new Date())
     const format = (text, options) => parse(text).toLocaleDateString('fr-BE', options)
-    const validDate = text => /^\d{4}-\d{2}-\d{2}$/.test(text ?? '')
+    // A day that exists, from 2000 on (typing 2027 goes through the years 2, 20 and 202).
+    const validDate = text => typeof text === 'string' && /^2\d{3}-\d{2}-\d{2}$/.test(text) && iso(parse(text)) === text
     const relative = date => {
       const days = daysBetween(today(), date)
       return days === 0 ? 'aujourd’hui' : days === 1 ? 'demain' : days < 0 ? 'passé' : `dans ${days} jours`
@@ -411,14 +417,23 @@
     const plural = (count, word, many = word + 's') => `${count} ${count > 1 ? many : word}`
     const list = value => Array.isArray(value) ? value : []
     const sizeLabel = size => size < 1048576 ? `${Math.max(1, Math.round(size / 1024))} Ko` : `${(size / 1048576).toFixed(1)} Mo`
-    // Same rule as the script, so a sanitized file on disk still matches its manifest entry.
-    const safeName = name => String(name ?? '').normalize('NFC').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/^[.\s]+|[.\s]+$/g, '') || 'fichier'
+    // Same rule as in app/server.mjs (compared in mobile/test.mjs), so a file on disk still matches its entry here.
+    function safeName(name) {
+      let clean = String(name ?? '').normalize('NFC').replace(/[\\/:*?"<>|\x00-\x1f]/g, '_').replace(/^[.\s]+|[.\s]+$/g, '')
+      if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(clean)) clean = `_${clean}`
+      const extension = clean.match(/.(\.[^.]{0,19})$/)?.[1] ?? ''
+      let stem = clean.slice(0, Math.min(150, clean.length) - extension.length)
+      while (new TextEncoder().encode(stem + extension).length > 240) stem = stem.slice(0, -1)
+      return stem.replace(/[\ud800-\udbff]$/, '') + extension || 'fichier'
+    }
     const safePath = path => String(path).split('/').filter(Boolean).map(safeName).join('/')
 
     function h(tag, props = {}, ...children) {
       const element = document.createElement(tag)
       for (const [key, value] of Object.entries(props)) {
         if (value == null || value === false) continue
+        // An imported programme could hold a `javascript:` address.
+        if (key === 'href' && !/^(https?:|blob:|\/api\/)/i.test(value)) continue
         if (key.startsWith('on')) element.addEventListener(key.slice(2), value)
         else if (key === 'style') element.style.cssText = value
         else if (key === 'hue') { element.classList.add('c'); element.style.setProperty('--h', value) }
@@ -430,6 +445,29 @@
       return element
     }
     const color = course => ({ hue: course.hue })
+
+    // Text typed but not sent yet: kept over a redraw (an answer or a download can end at any time) until it is used.
+    const drafts = new Map()
+    function draft(key, field) {
+      field.value = drafts.get(key) ?? field.value
+      field.addEventListener('input', () => drafts.set(key, field.value))
+      return field
+    }
+    // Every key pressed in a date is already a change: the page is drawn again once the date is complete.
+    function dateField(value, set, props) {
+      let typing = false
+      return h('input', { type: 'date', min: '2000-01-01', max: '2999-12-31', value, ...props,
+        onkeydown: () => { typing = true },
+        onpointerdown: () => { typing = false },
+        onchange: event => {
+          const date = event.target.value
+          if (date && !validDate(date)) return
+          set(date)
+          save()
+          if (!typing) render()
+        },
+        onblur: event => { if (typing && event.target.isConnected) { typing = false; render() } } })
+    }
 
     // Static icon artwork only: never built from data.
     const icons = {
@@ -507,18 +545,45 @@
         academy: { concepts: [], exercises: [] }, academyState: {}, planned: {} }
     }
 
+    // What is read may come from an older version, a file edited by hand or a friend: a wrong type must never break a page.
+    // Fields this version does not know are kept.
+    const isObject = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+    const withText = (item, ...keys) => ({ ...item, ...Object.fromEntries(keys.filter(key => item[key] != null && typeof item[key] !== 'string')
+      .map(key => [key, typeof item[key] === 'number' ? String(item[key]) : ''])) })
+    const numberSettings = { examYears: [1, 30], minutesConcept: [2, 120], minutesExercise: [2, 240], maxHours: [1, 16] }
+
+    function normalizeSettings(value) {
+      const settings = withText({ title: 'Blocus', subtitle: '', ...(isObject(value) && value) }, 'title', 'subtitle')
+      settings.sites = list(settings.sites).filter(site => typeof site === 'string')
+      if ('daysOff' in settings) settings.daysOff = list(settings.daysOff).filter(validDate)
+      for (const [key, [min, max]] of Object.entries(numberSettings)) {
+        if (Number.isFinite(settings[key])) settings[key] = Math.min(max, Math.max(min, settings[key]))
+        else delete settings[key]
+      }
+      return settings
+    }
+
+    function normalizeState(state) {
+      const clean = { ...state }
+      for (const key of ['first', 'seen', 'next']) if (!validDate(clean[key])) delete clean[key]
+      if ('reviews' in clean) clean.reviews = list(clean.reviews).filter(validDate)
+      if ('interval' in clean && !Number.isFinite(clean.interval)) delete clean.interval
+      return clean
+    }
+
     function normalize(value) {
       return {
         version: 2,
-        settings: { title: 'Blocus', subtitle: '', ...(value?.settings ?? {}), sites: list(value?.settings?.sites).filter(site => typeof site === 'string') },
+        settings: normalizeSettings(value?.settings),
         courses: list(value?.courses).filter(course => course && typeof course.code === 'string').map(course => ({
-          ...blankCourse(), ...course,
-          exams: list(course.exams).filter(Boolean), links: list(course.links).filter(Boolean), pages: list(course.pages).filter(page => typeof page === 'string'),
+          ...blankCourse(), ...withText(course, 'title', 'material', 'rules', 'method', 'notes'),
+          exams: list(course.exams).filter(isObject).map(exam => withText(exam, 'date', 'time', 'kind', 'place')),
+          links: list(course.links).filter(isObject).map(link => withText(link, 'label', 'url', 'group')), pages: list(course.pages).filter(page => typeof page === 'string'),
           files: list(course.files).filter(file => file && typeof file.path === 'string'), ignored: list(course.ignored),
-          tasks: list(course.tasks).filter(task => task && typeof task.text === 'string'),
+          tasks: list(course.tasks).filter(task => task && typeof task.text === 'string').map(task => withText(task, 'date')),
           academy: normalizeAcademy(course.academy),
-          academyState: course.academyState && typeof course.academyState === 'object' && !Array.isArray(course.academyState) ? course.academyState : {},
-          planned: Object.fromEntries(Object.entries(course.planned ?? {}).filter(([date, count]) => validDate(date) && Number.isInteger(count))),
+          academyState: Object.fromEntries(Object.entries(isObject(course.academyState) ? course.academyState : {}).filter(([, state]) => isObject(state)).map(([id, state]) => [id, normalizeState(state)])),
+          planned: Object.fromEntries(Object.entries(isObject(course.planned) ? course.planned : {}).filter(([date, count]) => validDate(date) && Number.isInteger(count))),
         })),
       }
     }
@@ -647,9 +712,8 @@
           showCourse && h('span', { class: 'tag' }, course.code),
           h('span', { class: 'text' }, task.text)),
         task.date || ui.dating === key
-          ? h('input', { type: 'date', value: task.date ?? '', 'data-key': `date-${key}`, 'aria-label': `Date de révision : ${task.text}`,
-            class: !task.done && task.date && task.date < today() ? 'late' : null,
-            onchange: event => update(() => { task.date = event.target.value; ui.dating = null }) })
+          ? dateField(task.date ?? '', date => { task.date = date; ui.dating = null }, { 'data-key': `date-${key}`, 'aria-label': `Date de révision : ${task.text}`,
+            class: !task.done && task.date && task.date < today() ? 'late' : null })
           // An empty date box reads as a form to fill: a small « Dater » opens the picker only when wanted.
           : !task.done && h('button', { type: 'button', class: 'date-chip', 'data-key': `date-${key}`, onclick: () => {
             ui.dating = key
@@ -671,15 +735,18 @@
     function addTaskForm({ date, course }) {
       const choices = active()
       if (!course && !choices.length) return null
-      const text = h('input', { type: 'text', required: true, maxLength: 300, placeholder: 'Nouvelle tâche', 'aria-label': 'Nouvelle tâche', 'data-key': 'new-task' })
+      const key = `task ${course?.code ?? ''} ${date ?? ''}`
+      const text = draft(key, h('input', { type: 'text', required: true, maxLength: 300, placeholder: 'Nouvelle tâche', 'aria-label': 'Nouvelle tâche', 'data-key': 'new-task' }))
       const select = !course && h('select', { 'aria-label': 'Cours' }, choices.map(item => h('option', { value: item.code }, item.code)))
       if (select) select.value = choices.some(item => item.code === ui.lastCourse) ? ui.lastCourse : choices[0].code
-      const when = !date && h('input', { type: 'date', 'aria-label': 'Date de révision (facultative)' })
+      if (select) draft(`${key} course`, select)
+      const when = !date && draft(`${key} date`, h('input', { type: 'date', 'aria-label': 'Date de révision (facultative)' }))
       return h('form', { class: 'add-task', onsubmit: event => {
         event.preventDefault()
         const target = course ?? findCourse(select.value)
         if (!target || !text.value.trim()) return
         ui.lastCourse = target.code
+        for (const name of [key, `${key} course`, `${key} date`]) drafts.delete(name)
         update(() => target.tasks.push({ text: text.value.trim(), date: date ?? when.value, done: false }))
         document.querySelector('[data-key="new-task"]')?.focus()
       } }, select, text, when, h('button', { type: 'submit', class: 'btn primary' }, 'Ajouter'))
@@ -859,7 +926,8 @@
     function renderCalendar() {
       const now = today()
       const dates = active().flatMap(course => exams(course).map(exam => exam.date)).sort()
-      const last = dates.at(-1) && dates.at(-1) > now ? dates.at(-1) : addDays(now, 27)
+      // At most a year: an exam dated 2072 by mistake would draw thousands of days.
+      const last = [dates.at(-1) > now ? dates.at(-1) : addDays(now, 27), addDays(now, 365)].sort()[0]
       const monday = date => addDays(date, -((parse(date).getDay() + 6) % 7))
       const firstDay = data.courses.flatMap(course => [...Object.keys(course.planned), ...Object.values(course.academyState).map(firstSeen)]).filter(validDate).sort()[0] ?? now
       const oldest = firstDay < now ? monday(firstDay) : monday(now)
@@ -1041,8 +1109,8 @@
         .then(render)
     }
 
-    // Files whose text the script can hand to the AI (PDFs need pdftotext on this PC).
-    const readable = path => (/\.pdf$/i.test(path) && aiInfo.pdf) || /\.(txt|md|py|tex|csv|c|java|sql|ipynb)$/i.test(path)
+    // Files whose text can be handed to the AI.
+    const readable = path => /\.(pdf|txt|md|py|tex|csv|c|java|sql|ipynb)$/i.test(path)
 
     function filesSection(course) {
       if (!token) {
@@ -1281,7 +1349,7 @@
         h('div', { class: 'stack', style: 'gap: 8px' },
           h('h3', {}, 'Examen'),
           rows(course.exams, exam => [
-            h('input', { type: 'date', value: exam.date ?? '', 'aria-label': 'Date', onchange: event => update(() => { exam.date = event.target.value }) }),
+            dateField(exam.date ?? '', date => { exam.date = date }, { 'aria-label': 'Date' }),
             bind(exam, 'time', { class: 'narrow', placeholder: '09:00–12:00', 'aria-label': 'Heure' }),
             bind(exam, 'kind', { class: 'narrow', placeholder: 'Écrit, oral…', 'aria-label': 'Type' }),
             bind(exam, 'place', { placeholder: 'Lieu', 'aria-label': 'Lieu' }),
@@ -1426,13 +1494,13 @@
             Object.entries(aiProviders).map(([key, provider]) => h('option', { value: key, selected: (data.settings.ai ?? 'claude') === key }, provider.label)))),
         mobile && renderKey(),
         !mobile && h('p', { class: 'muted small' }, tool
-          ? `Les réponses arrivent dans Blocus. ${tool.label} reçoit le texte de la fiche et des pages citées du cours, avec ton propre compte ; il tourne sans accès à tes fichiers ni à internet.${aiInfo.pdf ? '' : ' Installe pdftotext (poppler) pour qu’il lise aussi tes PDF.'}`
+          ? `Les réponses arrivent dans Blocus. ${tool.label} reçoit le texte de la fiche et des pages citées du cours, avec ton propre compte ; il tourne sans accès à tes fichiers ni à internet.`
           : token
             ? 'Pour des réponses dans Blocus, installe Claude Code (commande « claude ») ou Codex (« codex »), connecte-toi une fois dans un terminal, puis relance Blocus. En attendant, chaque bouton IA ouvre ton IA web avec le prompt prêt.'
             : 'Page ouverte hors de l’app : chaque bouton IA ouvre ton IA web avec le prompt prêt.'))
     }
 
-    const number = (key, label, value, min, max) => h('label', { class: 'field-label', style: 'flex: 0 1 180px' }, label,
+    const number = (key, label, value, [min, max] = numberSettings[key]) => h('label', { class: 'field-label', style: 'flex: 0 1 180px' }, label,
       h('input', { type: 'number', min, max, step: 1, value, onchange: event => {
         const next = Math.round(Number(event.target.value))
         update(() => { data.settings[key] = Number.isFinite(next) ? Math.min(max, Math.max(min, next)) : undefined })
@@ -1445,7 +1513,7 @@
         h('h2', {}, 'Anciens examens et documents partagés'),
         h('p', { class: 'muted small' }, 'Adresse d’un site où les étudiants de ton école partagent leurs documents. « Tout télécharger » y trouve la page de chaque cours d’après son code, coche les examens récents et te laisse choisir le reste. Si le site demande un compte, tu te connectes toi-même dans la fenêtre qui s’ouvre.'),
         addressRows(data.settings.sites, 'https://…'),
-        h('div', { class: 'row' }, number('examYears', 'Ancienneté max. (années)', examYears(), 1, 30)))
+        h('div', { class: 'row' }, number('examYears', 'Ancienneté max. (années)', examYears())))
     }
 
     function renderPlanSettings() {
@@ -1454,9 +1522,9 @@
         h('h2', {}, 'Plan de révision'),
         h('p', { class: 'muted small' }, 'Le plan répartit les fiches jusqu’à la veille de chaque examen. Ajuste le temps qu’une fiche te prend vraiment : le rythme quotidien se recalcule aussitôt.'),
         h('div', { class: 'row', style: 'align-items: end; gap: 12px' },
-          number('minutesConcept', 'Minutes par notion', rate.concept, 2, 120),
-          number('minutesExercise', 'Minutes par exercice', rate.exercise, 2, 240),
-          number('maxHours', 'Heures max par jour', maxMinutes() / 60, 1, 16)),
+          number('minutesConcept', 'Minutes par notion', rate.concept),
+          number('minutesExercise', 'Minutes par exercice', rate.exercise),
+          number('maxHours', 'Heures max par jour', maxMinutes() / 60)),
         renderDaysOff())
     }
 
@@ -1498,7 +1566,7 @@
           state.loading = false
           render()
         } },
-          h('input', { type: 'url', name: 'platform', required: true, value: state.url ?? '', placeholder: 'https://moodle.ton-universite.be', 'aria-label': 'Adresse de la plateforme' }),
+          draft('platform', h('input', { type: 'url', name: 'platform', required: true, value: state.url ?? '', placeholder: 'https://moodle.ton-universite.be', 'aria-label': 'Adresse de la plateforme' })),
           h('button', { type: 'submit', class: 'btn primary', disabled: state.loading }, state.loading ? 'Connexion…' : 'Lister mes cours')),
         state.error && h('p', { class: 'danger small' }, state.error),
         state.courses && h('div', { class: 'stack', style: 'gap: 8px' },
@@ -1673,8 +1741,20 @@
         nav.scrollTop = current.offsetTop - nav.clientHeight / 3
       }
     }
+    // Pressing a button right after typing first ends the change, which redraws the page: the button would be replaced
+    // before the click reaches it. The redraw waits for the click.
+    let pressed = false
+    let waiting = null
+    const release = () => { pressed = false; if (waiting) { clearTimeout(waiting); waiting = setTimeout(render) } }
+    document.addEventListener('mousedown', event => { pressed = Boolean(event.target.closest?.('#view button, #view a, #view summary, #view label')) }, true)
+    for (const name of ['mouseup', 'dragend']) document.addEventListener(name, release, true)
+
     function render() {
       if (!data) return
+      clearTimeout(waiting)
+      waiting = null
+      // The delay is for a release that is never seen (outside the window).
+      if (pressed) { waiting = setTimeout(() => { pressed = false; render() }, 1000); return }
       closeDays()
       setHeader()
       renderedOn = today()
@@ -2524,7 +2604,7 @@
     // ---------- AI inside Blocus ----------
 
     // Filled at boot by the server: the AI command lines installed on this PC (Claude Code, Codex).
-    let aiInfo = { tools: [], pdf: false }
+    let aiInfo = { tools: [] }
     const aiSessions = new Map()
     const aiModels = { sonnet: 'Sonnet · rapide (conseillé)', opus: 'Opus · plus fin, plus lent', haiku: 'Haiku · très rapide' }
 
@@ -2676,7 +2756,7 @@
       const session = aiSessions.get(key)
       if (!session) return null
       const busy = Boolean(session.controller)
-      const input = h('input', { type: 'text', placeholder: 'Une autre question ? Précise ce qui bloque…', 'aria-label': 'Question pour l’IA', 'data-key': `ai-${key}`, disabled: busy })
+      const input = draft(`ai-${key}`, h('input', { type: 'text', placeholder: 'Une autre question ? Précise ce qui bloque…', 'aria-label': 'Question pour l’IA', 'data-key': `ai-${key}`, disabled: busy }))
       return h('div', { class: 'ai-panel', 'data-ai': key },
         h('div', { class: 'ai-head' },
           h('span', { style: 'display: inline-flex; align-items: center; gap: 6px' }, icon('ai'), aiName(session.tool)),
@@ -2694,7 +2774,10 @@
           session.suggestions.map(text => h('button', { type: 'button', class: 'btn', onclick: () => aiSend(session, text) }, text))),
         !session.raw && h('form', { class: 'ai-form', onsubmit: event => {
           event.preventDefault()
-          if (input.value.trim() && !session.controller) aiSend(session, input.value.trim())
+          const question = input.value.trim()
+          if (!question || session.controller) return
+          drafts.delete(`ai-${key}`)
+          aiSend(session, question)
         } }, input, h('button', { type: 'submit', class: 'btn primary', disabled: busy }, 'Envoyer')),
         h('p', { class: 'ai-note' }, session.raw
           ? `Fiches écrites par ${session.tool.label} à partir des fichiers choisis, avec ${mobile ? 'ta clé API' : 'ton compte'}. Relis-les : l’IA peut se tromper.`
@@ -3073,7 +3156,7 @@
     }
 
     function renderCreate(course) {
-      const pasted = h('textarea', { placeholder: 'Colle ici la réponse de l’IA (le bloc JSON), ou le contenu d’un fichier de fiches.', 'aria-label': 'Réponse de l’IA', 'data-key': 'academy-paste' })
+      const pasted = draft(`sheets ${course.code}`, h('textarea', { placeholder: 'Colle ici la réponse de l’IA (le bloc JSON), ou le contenu d’un fichier de fiches.', 'aria-label': 'Réponse de l’IA', 'data-key': 'academy-paste' }))
       const result = h('p', { class: 'small', role: 'status' })
       const add = async text => {
         try {
@@ -3082,6 +3165,7 @@
           const failed = await unpackPictures(course.code, sheets, found.images)
           const count = adoptAcademy(course, sheets)
           if (!count) throw new Error('Aucune fiche valable dans ce texte.')
+          drafts.delete(`sheets ${course.code}`)
           save()
           ui.academyItem = null
           render()
@@ -3162,7 +3246,7 @@
         h('h3', {}, 'Avec l’IA, à partir des fichiers du cours'),
         h('p', { class: 'muted small' }, `${tool.label} lit le texte des fichiers choisis et écrit les fiches (notions, questions, démonstrations, exercices, pages citées). Un chapitre à la fois donne de meilleures fiches ; compte une à trois minutes. Avec un ancien examen, tu obtiens un exercice corrigé par question. Les slides manuscrites ou scannées se lisent mal.`),
         !token ? null : !state || state.loading ? h('p', { class: 'muted small' }, 'Lecture de ton dossier…')
-          : !files.length ? h('p', { class: 'muted small' }, aiInfo.pdf ? `Aucun fichier lisible pour ce cours : ${mobile ? 'ajoute' : 'télécharge'} d’abord les fichiers (page du cours).` : 'Pour lire les PDF, installe pdftotext (paquet poppler) puis relance Blocus.')
+          : !files.length ? h('p', { class: 'muted small' }, `Aucun fichier lisible pour ce cours : ${mobile ? 'ajoute' : 'télécharge'} d’abord les fichiers (page du cours).`)
             : h('div', { class: 'check-list' }, files.map(file => h('label', {},
               h('input', { type: 'checkbox', checked: chosen.files.has(file.path), disabled: busy,
                 onchange: event => { event.target.checked ? chosen.files.add(file.path) : chosen.files.delete(file.path); render() } }),

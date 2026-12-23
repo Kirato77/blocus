@@ -29,7 +29,11 @@
     "copyright": "Copyright © 2026 Kirato77",
     "files": [
       "app/**",
-      "package.json"
+      "package.json",
+      "!node_modules/@napi-rs/**",
+      "!node_modules/pdfjs-dist/**",
+      "node_modules/pdfjs-dist/{LICENSE,package.json}",
+      "node_modules/pdfjs-dist/legacy/build/pdf{,.worker}.min.mjs"
     ],
     "directories": {
       "output": "dist"
@@ -123,7 +127,8 @@
   },
   "desktopName": "blocus.desktop",
   "dependencies": {
-    "electron-updater": "6.8.11"
+    "electron-updater": "6.8.11",
+    "pdfjs-dist": "6.5.438"
   },
   "overrides": {
     "semver": "7.8.6"

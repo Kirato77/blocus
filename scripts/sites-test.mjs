@@ -1,12 +1,14 @@
 // Finding and downloading a course's files, for real: app/server.mjs, a browser, and three made-up sites with a login
 // (a site where students share documents, a Moodle, a teacher's page).
-//   node scripts/sites-test.mjs      (Linux, with openssl and Chrome or Chromium)
+//   node scripts/sites-test.mjs                         (Linux, with openssl and Chrome or Chromium)
+//   node scripts/sites-test.mjs <app executable> [arguments]   the app without any Chrome: its own login window (Linux, macOS)
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, fileKey, withoutYear } from '../app/sites.mjs'
+import { startApp } from './app.mjs'
 import { pdf, recent, startSites } from './fake-sites.mjs'
 
 // ---------- Rules that need no browser ----------
@@ -28,7 +30,8 @@ for (const [code, short] of [['ABCD123-202627', 'ABCD123'], ['ABCD123_2627', 'AB
 assert.notEqual(fileKey('https://h/telecharger.php?id=1'), fileKey('https://h/telecharger.php?id=2'))
 assert.equal(fileKey('https://h/a.pdf?v=1'), fileKey('https://h/a.pdf?v=2'))
 
-if (process.platform !== 'linux') {
+const [command, ...args] = process.argv.slice(2)
+if (process.platform !== 'linux' && !command) {
   console.log('Sites test OK (rules only: the rest runs on Linux)')
   process.exit(0)
 }
@@ -47,16 +50,16 @@ mkdirSync(join(home, 'config'))
 writeFileSync(join(home, 'config', 'config.json'), JSON.stringify({ root: folder }))
 const course = { code: 'TESTH101', title: 'Essai', pages: [], files: [], ignored: [] }
 writeFileSync(join(folder, 'blocus.json'), JSON.stringify({ version: 2, rev: 0, settings: {}, courses: [course] }))
-const chrome = ['google-chrome-stable', 'google-chrome', 'chromium', 'chromium-browser'].find(name => { try { return execFileSync('which', [name], { stdio: 'pipe' }) } catch { return false } })
-assert.ok(chrome, 'Chrome or Chromium is needed')
-writeFileSync(join(home, 'chrome'), `#!/bin/sh\nexec ${chrome} --headless=new --no-sandbox --ignore-certificate-errors "$@"\n`, { mode: 0o755 })
-const port = 47000 + Math.floor(Math.random() * 500)
-const base = `http://127.0.0.1:${port}`
-const server = spawn(process.execPath, [resolve(import.meta.dirname, '..', 'app', 'server.mjs')], { stdio: ['ignore', 'ignore', 'inherit'], env: {
-  ...process.env, BLOCUS_PORT: port, BLOCUS_NO_BROWSER: '1', BLOCUS_CONFIG_DIR: join(home, 'config'), XDG_DATA_HOME: join(home, 'data'),
-  CHROME: join(home, 'chrome'), NODE_EXTRA_CA_CERTS: sites.certificate } })
+const env = { BLOCUS_CONFIG_DIR: join(home, 'config'), XDG_DATA_HOME: join(home, 'data'), BLOCUS_UPDATE_URL: '', NODE_EXTRA_CA_CERTS: sites.certificate }
 
-try {
+async function startServer() {
+  const chrome = ['google-chrome-stable', 'google-chrome', 'chromium', 'chromium-browser'].find(name => { try { return execFileSync('which', [name], { stdio: 'pipe' }) } catch { return false } })
+  assert.ok(chrome, 'Chrome or Chromium is needed')
+  writeFileSync(join(home, 'chrome'), `#!/bin/sh\nexec ${chrome} --headless=new --no-sandbox --ignore-certificate-errors "$@"\n`, { mode: 0o755 })
+  const port = 47000 + Math.floor(Math.random() * 500)
+  const base = `http://127.0.0.1:${port}`
+  const server = spawn(process.execPath, [resolve(import.meta.dirname, '..', 'app', 'server.mjs')], { stdio: ['ignore', 'ignore', 'inherit'],
+    env: { ...process.env, ...env, BLOCUS_PORT: port, BLOCUS_NO_BROWSER: '1', CHROME: join(home, 'chrome') } })
   let page
   for (let attempt = 0; !page && attempt < 50; attempt++) page = await fetch(base).then(answer => answer.text(), () => new Promise(done => setTimeout(done, 200)))
   const token = page.match(/token\s*=\s*['"](\w+)['"]/)[1]
@@ -65,6 +68,13 @@ try {
     if (!answer.ok) throw new Error(`${answer.status} ${await answer.text()}`)
     return answer.json()
   }
+  return { api, kill: () => server.kill() }
+}
+
+let blocus
+try {
+  blocus = command ? await startApp(command, { ...env, CHROME: join(home, 'none') }, [...args, '--ignore-certificate-errors']) : await startServer()
+  const { api } = blocus
   const set = async (change, sites = []) => api('PUT', '/api/donnees', { version: 2, settings: { sites }, courses: [{ ...course, ...change }] }, { 'x-blocus-rev': String((await api('GET', '/api/donnees')).rev) })
   const search = () => api('POST', '/api/chercher', { code: 'TESTH101' })
   const brief = files => files.map(({ title, path, exam, year, login }) => [title, path, exam, year, login])
@@ -125,7 +135,7 @@ try {
   assert.equal((await api('POST', '/api/telecharger', { code: 'TESTH101', path: 'Semaine 1/slides 1.pdf' })).state, 'saved')
   console.log('Sites test OK')
 } finally {
-  server.kill()
+  blocus?.kill()
   sites.close()
   await new Promise(done => setTimeout(done, 1000))
   rmSync(home, { recursive: true, force: true, maxRetries: 5 })

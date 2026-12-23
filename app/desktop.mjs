@@ -13,7 +13,7 @@ app.setAppUserModelId('io.github.kirato77.blocus')
 // The page is in French: date fields, spell check and menus follow (jj/mm/aaaa, not the system's mm/dd/yyyy).
 app.commandLine.appendSwitch('lang', 'fr')
 
-// The AppImage launcher adds its own folders and variables; claude, codex, pdftotext and the browser started from Blocus must not inherit them.
+// The AppImage launcher adds its own folders and variables; claude, codex and the browser started from Blocus must not inherit them.
 // APPIMAGE stays: the updater replaces that file.
 const appDir = process.env.APPDIR
 if (appDir) {
@@ -56,6 +56,35 @@ async function start() {
     if (!window || window.isDestroyed()) return
     if (window.isMinimized()) window.restore()
     window.focus()
+  }
+
+  // Moodle and the like for those who have no Chrome, Edge or Brave (a Mac with Safari, a Linux with Firefox): the server
+  // drives a window of the app with the same commands. Its logins stay in a session of their own.
+  const loginPages = session.fromPartition('persist:connexion')
+  loginPages.setUserAgent(loginPages.getUserAgent().replace(/ (blocus|electron)\/\S+/gi, ''))
+  loginPages.setPermissionRequestHandler((_, permission, done) => done(false))
+  loginPages.on('will-download', event => event.preventDefault())
+  const loginOptions = { width: 1000, height: 800, icon, autoHideMenuBar: true, title: 'Connexion',
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, session: loginPages } }
+  const loginWindows = new Map()
+  server.desktop.loginCall = async (method, params = {}, id) => {
+    if (method === 'Target.getTargets') return { targetInfos: [...loginWindows].map(([targetId, view]) => ({ targetId, type: 'page', url: view.webContents.getURL() })) }
+    if (method === 'Target.createTarget') {
+      const view = new BrowserWindow(loginOptions)
+      const targetId = String(view.webContents.id)
+      loginWindows.set(targetId, view)
+      view.on('closed', () => loginWindows.delete(targetId))
+      view.loadURL(params.url).catch(() => {})
+      return { targetId }
+    }
+    const closed = () => Object.assign(new Error('La fenêtre de connexion s’est fermée : réessaie pour la rouvrir.'), { status: 503 })
+    const view = loginWindows.get(id ?? params.targetId)
+    if (!view) throw closed()
+    if (method === 'Target.attachToTarget') {
+      view.webContents.debugger.attach()
+      return { sessionId: params.targetId }
+    }
+    return view.webContents.debugger.sendCommand(method, params).catch(error => { throw loginWindows.has(id) ? error : closed() })
   }
 
   app.on('second-instance', showWindow)
@@ -115,6 +144,14 @@ async function start() {
     // a PDF, opens in the default browser. Applies to every window, the PDF ones too.
     app.on('web-contents-created', (_, contents) => {
       if (contents.getType() !== 'window') return
+      if (contents.session === loginPages) {
+        // The student must see which site asks for the password: the window has no address bar.
+        contents.on('page-title-updated', event => event.preventDefault())
+        contents.on('did-navigate', (_, url) => BrowserWindow.fromWebContents(contents)?.setTitle(`${new URL(url).host} · Connexion`))
+        contents.on('will-navigate', (event, url) => { if (!web(url)) event.preventDefault() })
+        contents.setWindowOpenHandler(({ url }) => web(url) ? { action: 'allow', overrideBrowserWindowOptions: loginOptions } : { action: 'deny' })
+        return
+      }
       contents.setWindowOpenHandler(({ url }) => {
         if (local(url) && new URL(url).pathname === '/api/fichier') return openCourseFile(new URL(url))
         if (web(url)) shell.openExternal(url)
@@ -174,8 +211,15 @@ async function start() {
       window.close()
     })
 
-    // Course windows left open close too: without this one, Blocus could no longer be reached.
-    window.on('closed', () => app.quit())
+    // Course windows left open close too: without this one, Blocus could no longer be reached. An app that stayed behind
+    // would keep the next one from starting: it goes, even if something holds it back.
+    window.on('closed', () => {
+      app.quit()
+      setTimeout(() => app.exit(0), 10_000)
+    })
+    // A page that crashed (short of memory…) comes back; its last changes were saved. Not forever: it could crash at once.
+    let crashes = 0
+    window.webContents.on('render-process-gone', () => { if (!closing && ++crashes <= 3) setTimeout(() => window.reload(), 500) })
 
     await window.loadURL(server.pageUrl)
     watchUpdates(window)

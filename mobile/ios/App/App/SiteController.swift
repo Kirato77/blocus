@@ -84,6 +84,11 @@ class SiteController: UIViewController, WKNavigationDelegate {
         fail(error)
     }
 
+    /// iOS stops a page that takes too much memory, without any other sign.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        finish("la page s’est arrêtée")
+    }
+
     private func fail(_ error: Error) {
         // Another page took its place: that one will finish.
         if (error as NSError).code != NSURLErrorCancelled { finish(error.localizedDescription) }

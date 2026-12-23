@@ -169,9 +169,9 @@ Les PDF et les autres fichiers du cours ne sont pas dans l'export : « Tout tél
 
 Blocus ne connaît aucun site d'avance : il part des adresses que tu donnes. Dans un cours (Modifier → Plateforme et sites du cours), tu peux mettre une page Moodle, la page d'un prof ou la page du cours sur un site de partage. Il lit les liens de fichiers d'une page ordinaire. Un site qui n'affiche ses fichiers que dans une visionneuse, ou les répartit sur plusieurs pages, ne sera lu qu'en partie.
 
-La connexion se fait dans une fenêtre de navigateur à part, avec ton propre compte. Tu tapes toi-même ton identifiant : Blocus ne le lit ni ne l'enregistre. Seule ta session reste dans le profil de ce navigateur, sur ton PC.
+La connexion se fait dans une fenêtre à part, avec ton propre compte. Tu tapes toi-même ton identifiant : Blocus ne le lit ni ne l'enregistre. Seule ta session y reste, sur ton PC.
 
-Il faut Chrome, Chromium, Edge ou Brave (Edge est déjà là sous Windows ; Safari ne convient pas). Si ton navigateur est installé ailleurs, lance Blocus avec la variable `CHROME=/chemin/vers/le/navigateur`.
+Cette fenêtre est celle de Chrome, Chromium, Edge ou Brave si tu en as un (avec un profil à part de ton navigateur de tous les jours). Sinon, Blocus ouvre la sienne ; le site est écrit dans son titre. Si ton navigateur est installé ailleurs, lance Blocus avec la variable `CHROME=/chemin/vers/le/navigateur`.
 
 Télécharge seulement ce à quoi ton inscription te donne accès, et respecte les règles de ton établissement : les supports de cours appartiennent à leurs auteurs.
 
@@ -182,7 +182,7 @@ Chaque bouton IA (expliquer une fiche, corriger ta réponse au quiz, donner un i
 - **Dans Blocus**, si [Claude Code](https://code.claude.com) (`claude`) ou [Codex](https://github.com/openai/codex) (`codex`) est installé et connecté sur ton PC.
   - Connecte-toi une fois dans un terminal (`claude`, puis `/login`), puis relance Blocus.
   - Sous Windows, Blocus utilise `claude.exe` ou `codex.exe` (l'installeur officiel de Claude Code en met un dans ton dossier `.local\bin`).
-  - Pour que l'IA lise tes PDF, installe aussi `pdftotext` : `sudo apt install poppler-utils` (Ubuntu, Debian), `sudo pacman -S poppler` (Arch), `brew install poppler` (macOS, avec [Homebrew](https://brew.sh)), ou [Poppler pour Windows](https://github.com/oschwartz10612/poppler-windows) avec son dossier `bin` dans le PATH.
+  - Elle lit le texte de tes PDF sans rien installer de plus. Des slides scannées ou manuscrites n'ont pas de texte : Blocus te le dit.
 - **Sinon**, le bouton ouvre Claude, ChatGPT, Le Chat ou Gemini dans ton navigateur, avec le prompt prêt et copié.
 
 L'IA tourne avec ton propre compte et selon les conditions de ton fournisseur.
@@ -201,7 +201,7 @@ Une IA peut se tromper : vérifie ses réponses dans tes cours.
   - les plateformes et les sites de cours que tu ajoutes, quand tu cherches ou télécharges des fichiers ;
   - l'IA, quand tu cliques sur un bouton IA (sur un téléphone avec ta clé API : `api.anthropic.com`, et rien d'autre) ;
   - GitHub, pour les mises à jour. Blocus n'y envoie rien qui t'identifie, pas même un identifiant d'installation. GitHub voit seulement ton adresse IP, comme pour n'importe quel téléchargement.
-- **Tes connexions** à Moodle et aux sites de partage restent dans un navigateur à part (sur un ordinateur) ou dans l'app (sur un téléphone). Blocus ne voit jamais ton mot de passe.
+- **Tes connexions** à Moodle et aux sites de partage restent dans une fenêtre à part (sur un ordinateur) ou dans l'app (sur un téléphone). Blocus ne voit jamais ton mot de passe.
 - **Sur un téléphone**, tout est dans l'espace privé de l'app. L'app ne demande aucune autorisation d'accès à tes photos ni à tes fichiers : tu choisis chaque image toi-même. Sur iPhone, elle demande l'appareil photo la première fois que tu prends une photo.
 - **Fiches Academy** : celles faites à partir de slides réservées aux inscrits ne sont jamais incluses dans « Partager mon programme ». Elles ne partent qu'avec « Exporter les fiches », si tu le choisis.
 
@@ -220,7 +220,7 @@ Une IA peut se tromper : vérifie ses réponses dans tes cours.
 
 - **L'AppImage ne démarre pas** (« Cannot mount AppImage », « fuse ») : installe FUSE 3 (voir [Linux](#linux)).
 - **« Le port 47635 est pris »** : un autre programme l'utilise. Ferme-le, ou lance Blocus avec `BLOCUS_PORT=47636` (par exemple).
-- **Moodle ou un site de partage demande de se connecter** : connecte-toi dans la fenêtre de navigateur ouverte par Blocus, puis réessaie. Si aucune fenêtre ne s'ouvre, installe Chrome, Chromium, Edge ou Brave.
+- **Moodle ou un site de partage demande de se connecter** : connecte-toi dans la fenêtre ouverte par Blocus, puis réessaie. Si ton école passe par un compte Google, il faut Chrome, Chromium, Edge ou Brave : Google refuse les fenêtres intégrées aux apps.
 - **Les boutons IA ouvrent le navigateur au lieu de répondre dans Blocus** : `claude` ou `codex` n'est pas trouvé, ou pas connecté. Lance-le une fois dans un terminal, puis relance Blocus.
 - **macOS ne propose pas « Ouvrir quand même »** : essaie d'abord d'ouvrir Blocus depuis Applications, puis retourne tout de suite dans Confidentialité et sécurité.
 - **« blocus.json est abîmé »** : dans ton dossier Blocus, remplace `blocus.json` par la copie la plus récente de `.blocus-sauvegardes` (dossier caché ; Cmd+Maj+. le montre sous macOS, Ctrl+H sous Linux), renommée `blocus.json`.
@@ -271,7 +271,8 @@ L'app livre aussi des composants tiers, chacun sous sa propre licence, avec leur
 - [Electron](https://www.electronjs.org) (MIT, `LICENSE.electron.txt`) ;
 - Chromium (licences BSD et autres, `LICENSES.chromium.html`) ;
 - [electron-updater](https://github.com/electron-userland/electron-builder) et ses dépendances (MIT, ISC et BSD, dans l'archive de l'app) ;
-- sur téléphone, [Capacitor](https://capacitorjs.com) (MIT), [PDF.js](https://mozilla.github.io/pdf.js/) (Apache 2.0), et les polices [STIX Two Math](https://www.stixfonts.org) et [Noto Serif](https://fonts.google.com/noto) (SIL OFL 1.1).
+- [PDF.js](https://mozilla.github.io/pdf.js/) (Apache 2.0) ;
+- sur téléphone, [Capacitor](https://capacitorjs.com) (MIT) et les polices [STIX Two Math](https://www.stixfonts.org) et [Noto Serif](https://fonts.google.com/noto) (SIL OFL 1.1).
 
 ## English
 

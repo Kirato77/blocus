@@ -5,10 +5,11 @@
 // Empty settings and data folders: the window must show the first-launch screen, a save must land on disk,
 // and Quit must close the app with every change written. Leaves a screenshot of the window in dist/.
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { delimiter, join, resolve } from 'node:path'
 import assert from 'node:assert/strict'
+import { slides } from '../mobile/tests/fixtures.mjs'
 import { startApp, until, wait } from './app.mjs'
 
 const [given, ...args] = process.argv.slice(2)
@@ -23,9 +24,13 @@ mkdirSync(join(home, 'config'))
 writeFileSync(join(home, 'config', 'fenetre.json'), '')
 writeFileSync(join(home, 'config', 'config.json'), '')
 // No update check: the run must not depend on what GitHub serves today (scripts/update-test.mjs covers updates).
+// « claude » is Node itself, found first: no real AI is ever asked anything here.
+const tools = join(home, 'outils')
+mkdirSync(tools)
+copyFileSync(process.execPath, join(tools, process.platform === 'win32' ? 'claude.exe' : 'claude'))
 const env = { BLOCUS_CONFIG_DIR: join(home, 'config'), XDG_DATA_HOME: join(home, 'data'), BLOCUS_UPDATE_URL: '',
   // What the Finder gives an app: no Homebrew folder.
-  ...(mac && { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' }) }
+  PATH: [tools, mac ? '/usr/bin:/bin:/usr/sbin:/sbin' : process.env.PATH].join(delimiter) }
 
 let app = null
 try {
@@ -42,7 +47,7 @@ try {
   assert.equal((await fetch(base)).status, 403, 'only the window may get the page and its token')
   assert.equal((await fetch(`${base}/api/etat`)).status, 403, 'the API must refuse requests without the token')
   assert.equal((await api('GET', '/api/etat')).root, null, 'a new install must not know a data folder')
-  if (mac && process.env.CI) assert.equal((await api('GET', '/api/ia')).pdf, true, 'pdftotext from Homebrew was not found')
+  if (mac && process.env.CI) assert.ok((await api('GET', '/api/ia')).tools.some(tool => tool.id === 'codex'), 'a tool from Homebrew was not found')
 
   // The folder, typed and confirmed with Enter.
   const press = async key => { for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: 13, text: type === 'keyDown' ? '\r' : undefined }) }
@@ -69,6 +74,56 @@ try {
   await app.reload('TEST101')
   await evaluate(`location.hash = '#/cours/TEST101'; new Promise(done => setTimeout(done, 500))`)
   assert.equal(await evaluate(`document.querySelector('#notes').focus(); render(); document.activeElement.id`), 'notes', 'a redraw lost the keyboard focus')
+  // Nor lose a text that is not saved yet.
+  await evaluate(`document.querySelector('[data-key="new-task"]').focus(); true`)
+  await cdp('Input.insertText', { text: 'Relire les' })
+  assert.equal(await evaluate(`render(); document.querySelector('[data-key="new-task"]').value`), 'Relire les', 'a redraw lost the text being typed')
+
+  // A date typed on the keyboard, whose first digits are already dates, then a click straight on a button.
+  const keys = async text => { for (const key of text) { for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key, text: type === 'keyDown' ? key : undefined }) } }
+  const clickOn = async label => {
+    const [x, y] = await evaluate(`(() => { const button = [...document.querySelectorAll('#view button')].find(item => item.textContent === ${JSON.stringify(label)}); button.scrollIntoView({ block: 'center' }); const box = button.getBoundingClientRect(); return [box.x + box.width / 2, box.y + box.height / 2] })()`)
+    for (const type of ['mousePressed', 'mouseReleased']) await cdp('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
+  }
+  await clickOn('Modifier')
+  await evaluate(`document.querySelector('#view input[type=date]').focus(); true`)
+  await keys('17022031')
+  assert.equal(await evaluate('data.courses[0].exams[0].date'), '2031-02-17', 'a date typed on the keyboard is not the one kept')
+  await clickOn('Terminé')
+  assert.ok(await until(() => evaluate('ui.editing === null'), 5), 'the click that ends a change was lost')
+
+  // Whatever a file holds, every page still opens: wrong types, impossible dates, a dangerous address.
+  const damaged = await evaluate(`(() => {
+    const kept = data
+    const bad = [null, 0, 'x', true, [], {}, [null], '2026-02-31', '0002-01-01', '2999-01-01']
+    const state = { status: 'compris', interval: 2, next: '2030-01-01', seen: '2030-01-01', first: '2030-01-01', reviews: ['2030-01-01'] }
+    const problems = []
+    const open = (name, course, settings = {}) => {
+      try {
+        data = fromImport({ courses: [{ code: 'constructor', academy: { concepts: [{ id: 'a', title: 'A' }], exercises: [] }, ...course }], settings })
+        for (const view of ['today', 'calendar', 'courses', 'academy', 'settings']) for (const editing of [null, 'constructor']) { Object.assign(ui, { view, editing, course: 'constructor', academyCourse: 'constructor', academyItem: { kind: 'concept', id: 'a' } }); render() }
+        calendarFile()
+      } catch (error) { problems.push(name + ': ' + error.message) }
+    }
+    for (const value of bad) {
+      const name = JSON.stringify(value)
+      for (const key of ['title', 'hue', 'exams', 'links', 'files', 'pages', 'tasks', 'academy', 'academyState', 'planned', 'notes']) open(key + ' ' + name, { [key]: value })
+      for (const key of ['date', 'time', 'kind']) open('exam ' + key + ' ' + name, { exams: [{ date: '2030-01-05', [key]: value }] })
+      for (const key of Object.keys(state)) open('state ' + key + ' ' + name, { academyState: { a: { ...state, [key]: value } } })
+      open('state ' + name, { academyState: { a: value } })
+      for (const key of ['daysOff', 'minutesConcept', 'maxHours', 'sites', 'title']) open('setting ' + key + ' ' + name, {}, { [key]: value })
+      open('day off ' + name, {}, { daysOff: [value] })
+    }
+    open('link', { links: [{ label: 'x', url: 'javascript:alert(1)' }] })
+    Object.assign(ui, { view: 'courses', editing: null })
+    render()
+    if (document.querySelector('[href^="javascript"]')) problems.push('a link runs code')
+    data = kept
+    Object.assign(ui, { view: 'courses', course: data.courses[0].code, academyItem: null })
+    render()
+    return problems
+  })()`)
+  assert.deepEqual(damaged, [], 'damaged data breaks a page')
 
   // The course's files follow its code. A PDF opens in a window of its own.
   mkdirSync(join(folder, 'TEST101'))
@@ -78,6 +133,14 @@ try {
   await evaluate(`window.open('/api/fichier?code=TEST102&path=cours.pdf&t=' + window.token + '#page=1', '_blank'); true`)
   const pdf = await until(async () => (await app.targets()).find(item => item.type === 'page' && item.url.includes('/api/fichier')))
   assert.ok(pdf, 'a course PDF did not open in a window')
+
+  // The app reads a PDF for the AI by itself; what is no PDF is refused before the AI starts.
+  await api('PUT', '/api/donnees', { ...await api('GET', '/api/donnees'), courses: [{ ...course, code: 'TEST102' }] }, { 'x-blocus-rev': String((await api('GET', '/api/donnees')).rev) })
+  writeFileSync(join(folder, 'TEST102', 'slides.pdf'), slides())
+  const read = path => app.request('POST', '/api/ia', { tool: 'claude', system: '', prompt: 'Question', code: 'TEST102', sources: [{ path }], strict: true })
+  const slidesAnswer = await read('slides.pdf')
+  assert.equal(slidesAnswer.status, 200, `the text of a PDF cannot be read: ${await slidesAnswer.text()}`)
+  assert.equal((await read('cours.pdf')).status, 422, 'a PDF without text must be refused')
 
   // A sheet shows a picture of the course's folder; a missing one, or one outside that folder, leaves its caption.
   mkdirSync(join(folder, 'TEST102', '.schemas'))
@@ -162,6 +225,17 @@ try {
   await evaluate(`document.querySelector('dialog .danger').click(); true`)
   assert.ok(await until(() => existsSync(join(folder, 'TEST102', 'Images', 'Schéma 1-2.png')), 10), 'the import did not bring the pictures back')
   await until(async () => (await evaluate(`document.querySelector('#save-state').textContent`)) === 'Enregistré', 10)
+
+  // The page comes back when its process dies.
+  const { webSocketDebuggerUrl } = await fetch(`http://127.0.0.1:${app.debugPort}/json/version`).then(response => response.json())
+  const whole = new WebSocket(webSocketDebuggerUrl)
+  await new Promise(done => { whole.onopen = done })
+  const { result: { processInfo } } = await new Promise(done => { whole.onmessage = event => done(JSON.parse(event.data)); whole.send(JSON.stringify({ id: 1, method: 'SystemInfo.getProcessInfo' })) })
+  whole.close()
+  await evaluate('window.before = true')
+  for (const { type, id } of processInfo) if (type === 'renderer') process.kill(id, 'SIGKILL')
+  const back = () => Promise.race([evaluate(`!window.before && document.body.innerText.includes('TEST102')`), wait(1000)])
+  assert.ok(await until(back, 20), 'the page did not come back after a crash')
 
   // The login browser starts and answers (in CI, where one is installed): the platform does not exist, so the login fails.
   if (process.env.CI) {

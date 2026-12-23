@@ -104,7 +104,7 @@ const planner = { version: 2, settings: { title: 'Session', daysOff: ['2030-01-0
   material: 'Tout', rules: '', method: '', notes: 'Mes notes', links: [{ label: 'Site', url: 'https://example.org', group: 'Liens' }], pages: [], files: [], ignored: [],
   tasks: [{ text: 'Relire', date: '2030-01-02', done: true }],
   academy: { concepts: [{ id: 'a', chapter: 'Un', title: 'Notion', summary: 'S', intuition: '', formal: 'F', example: '', pitfalls: '', questions: [{ q: 'Q', a: 'R' }], sources: [{ path: 'cours.txt', page: 2, label: '' }] }], exercises: [] },
-  academyState: { a: { status: 'compris', interval: 2, next: '2030-01-04', seen: '2030-01-02', first: '2030-01-02' } } }] }
+  academyState: { a: { status: 'compris', interval: 2, next: '2030-01-04', seen: '2030-01-02', first: '2030-01-02' } }, planned: { '2030-01-02': 3 } }] }
 
 let app = null
 try {

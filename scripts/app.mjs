@@ -60,7 +60,8 @@ export async function startApp(command, env, args = []) {
       })`),
       async quit(how = () => api('POST', '/api/quitter', {})) {
         await how()
-        const code = await Promise.race([exited, wait(60_000).then(() => 'timeout')])
+        // Without holding the test back once the app has gone.
+        const code = await Promise.race([exited, new Promise(done => setTimeout(done, 60_000, 'timeout').unref())])
         // Still there: what its page says tells a refused save from a stuck app.
         const left = code === 'timeout' && await Promise.race([evaluate(`document.querySelector('#save-state').textContent + ' | ' + document.querySelector('#status').textContent`), wait(3000).then(() => 'the page does not answer')])
         socket.close()

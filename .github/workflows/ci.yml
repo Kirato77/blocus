@@ -37,6 +37,8 @@ jobs:
           # A desktop Ubuntu has fuse3 (mounting the AppImage) and a screen; the runner gets them here.
           sudo apt-get update -qq && sudo apt-get install -y -qq fuse3 xvfb
           xvfb-run -a node scripts/smoke.mjs dist/blocus-linux-x64.AppImage
+      - name: Log in and download without any Chrome
+        run: xvfb-run -a node scripts/sites-test.mjs dist/blocus-linux-x64.AppImage
       - name: Update itself to a newer build
         run: |
           npx electron-builder --linux --publish never -c.extraMetadata.version=99.0.0 -c.directories.output=dist-next
@@ -142,11 +144,14 @@ jobs:
           spctl --assess --type execute --verbose=4 /Applications/Blocus.app 2>&1 | tee /dev/stderr | grep -i rejected
           # What « Ouvrir quand même » does.
           xattr -dr com.apple.quarantine /Applications/Blocus.app
-          # The app only has to find it where Homebrew puts it (installing poppler takes half an hour on Intel).
-          printf '#!/bin/sh\n' > "$(brew --prefix)/bin/pdftotext" && chmod +x "$(brew --prefix)/bin/pdftotext"
+          # The app only has to find an AI tool where Homebrew puts it.
+          printf '#!/bin/sh\n' > "$(brew --prefix)/bin/codex" && chmod +x "$(brew --prefix)/bin/codex"
       - &mac-start
         name: Start the installed app as a student would
         run: node scripts/smoke.mjs /Applications/Blocus.app/Contents/MacOS/Blocus
+      - &mac-login
+        name: Log in and download without any Chrome
+        run: node scripts/sites-test.mjs /Applications/Blocus.app/Contents/MacOS/Blocus
       - &mac-update
         name: Announce a newer build
         run: node scripts/update-test.mjs /Applications/Blocus.app/Contents/MacOS/Blocus dist-next
@@ -180,5 +185,6 @@ jobs:
           path: dist-next
       - *mac-install
       - *mac-start
+      - *mac-login
       - *mac-update
       - *mac-screenshot
