@@ -4256,6 +4256,10 @@ rest && `Ce fichier a déjà des fiches, ou une partie. Lis ${rest} et écris se
       const failed = await unpackPictures(course.code, sheets, found.images)
       const asked = askedFiles(course)
       if (asked.length && !localFiles[course.code]?.files) await loadLocal(course.code)
+      // Without the count of its pages, a file cannot be told done; the sheets are added all the same.
+      for (const file of asked) await sizesOf(course.code, file).catch(() => {})
+      // The planner can have been read again meanwhile (sync, another window).
+      course = findCourse(course.code) ?? course
       const leftBefore = new Map(asked.map(file => [file.path, pagesLeft(course, file.path, pageCounts[countKey(course, file)] ?? []).length]))
       const before = new Set([...course.academy.concepts, ...course.academy.exercises])
       const count = takeSheets(course, { ...found, ...sheets })
@@ -4323,6 +4327,7 @@ rest && `Ce fichier a déjà des fiches, ou une partie. Lis ${rest} et écris se
     let pageCounts = {}
     try { pageCounts = JSON.parse(localStorage.getItem(countsKey)) ?? {} } catch {}
     const countKey = (course, file) => `${course.code}/${file.path}/${file.size}`
+    const sizesOf = async (code, file) => pageCounts[countKey({ code }, file)] ??= (await api('POST', '/api/longueurs', { code, paths: [file.path] })).files[0]?.sizes ?? []
     // How many characters each page holds: long to read the first time, then kept in this browser.
     let counting = false
     async function countPages(course, files) {
@@ -4379,7 +4384,7 @@ rest && `Ce fichier a déjà des fiches, ou une partie. Lis ${rest} et écris se
       return parts
     }
 
-    const filesLeft = course => (localFiles[course.code]?.files ?? []).some(file => readable(file.path) && pagesLeft(course, file.path, pageCounts[countKey(course, file)] ?? []).length)
+    const filesLeft = course => (localFiles[course.code]?.files ?? []).some(file => readable(file.path) && (!pageCounts[countKey(course, file)] || pagesLeft(course, file.path, pageCounts[countKey(course, file)]).length))
 
     // Adds what an AI wrote. A page that the file does not have is no page, and a file is found again by its name.
     function takeSheets(course, found) {
@@ -4451,7 +4456,7 @@ rest && `Ce fichier a déjà des fiches, ou une partie. Lis ${rest} et écris se
         return true
       }
       const readFile = async file => {
-        const sizes = pageCounts[countKey({ code }, file)] ??= (await api('POST', '/api/longueurs', { code, paths: [file.path] })).files[0]?.sizes ?? []
+        const sizes = await sizesOf(code, file)
         const all = textPages(sizes)
         if (!all.length) throw skip('pas de texte lisible (scan ou images).')
         const left = () => pagesLeft(course(), file.path, sizes)

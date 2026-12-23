@@ -85,10 +85,14 @@ assert.deepEqual(asked.map(({ rest }) => rest), [true])
   const paste = (concepts, more) => phone.page.addSheets(mine(), JSON.stringify({ concepts, exercises: [], ...more }))
   const give = path => storage.set('blocus-fichiers-demandes', JSON.stringify({ code: 'UN', files: [{ path, size: 1 }] }))
   const missing = path => plain(phone.page.pagesLeft(mine(), path, sizes[`UN/${path}`]))
-  await phone.page.countPages(mine(), list.slice(0, 2))
   await assert.rejects(paste([]), /Aucune fiche/)
   give('cours1.pdf')
-  await paste([{ id: 'a', title: 'A', sources: [{ path: 'cours1.pdf', page: 3 }] }])
+  // The answer can come before the pages are counted, and while the computer sends its own planner: nothing is lost.
+  const pasting = paste([{ id: 'a', title: 'A', sources: [{ path: 'cours1.pdf', page: 3 }] }])
+  phone.page.replace(plain(phone.page.data))
+  await pasting
+  assert.equal(mine().academy.concepts.length, 1, 'the pasted sheets went to a planner that is no longer there')
+  assert.deepEqual(plain(phone.page.item), { kind: 'create' }, 'the next file is not proposed')
   assert.deepEqual(missing('cours1.pdf'), [5, 6, 7, 8])
   give('cours1.pdf')
   // Sheets of another file are not the answer that was waited for.
