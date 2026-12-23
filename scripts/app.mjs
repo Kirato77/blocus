@@ -41,8 +41,9 @@ export async function startApp(command, env, args = [], impatient = false) {
     if (impatient) await cdp('Page.reload')
     // undefined while the page is (re)loading
     const evaluate = async expression => (await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true }))?.result?.value
-    const token = await until(() => evaluate('window.token'))
-    assert.match(token ?? '', /^[0-9a-f]{32}$/, 'the page carries no session token')
+    // Loaded to the end first: up to 0.6.1, a reload before that stopped the app.
+    const token = await until(() => evaluate(`document.readyState === 'complete' && window.token`))
+    assert.match(token || '', /^[0-9a-f]{32}$/, 'the page carries no session token')
     const request = (method, path, body, headers = {}) => fetch(base + path, { method, headers: { 'x-blocus': token, 'content-type': 'application/json', ...headers }, body: body && JSON.stringify(body) })
     const api = async (method, path, body, headers) => {
       const response = await request(method, path, body, headers)
