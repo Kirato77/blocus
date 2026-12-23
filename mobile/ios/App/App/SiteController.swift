@@ -7,6 +7,7 @@ class SiteController: UIViewController, WKNavigationDelegate {
     let web = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
     private var loading: ((String?) -> Void)?
     private var closed: (() -> Void)?
+    private var first: WKBackForwardListItem?
 
     override func loadView() {
         web.navigationDelegate = self
@@ -38,13 +39,18 @@ class SiteController: UIViewController, WKNavigationDelegate {
         view.accessibilityElementsHidden = false
         navigationItem.title = host
         navigationItem.prompt = "Connecte-toi, puis touche « Terminé »."
-        navigationItem.leftBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "chevron.backward"), primaryAction: UIAction { [web] _ in web.goBack() })
+        navigationItem.leftBarButtonItem = UIBarButtonItem(image: UIImage(systemName: "chevron.backward"), primaryAction: UIAction { [weak self] _ in self?.back() })
         navigationItem.leftBarButtonItem?.accessibilityLabel = "Page précédente"
         navigationItem.rightBarButtonItem = UIBarButtonItem(title: "Terminé", primaryAction: UIAction { [weak self] _ in self?.hide(keep: true) })
         let sheet = UINavigationController(rootViewController: self)
         // Only « Terminé » closes it: a swipe would leave the page waiting.
         sheet.isModalInPresentation = true
         parent.present(sheet, animated: true)
+    }
+
+    /// Never to the site asked for before this one.
+    private func back() {
+        if web.backForwardList.currentItem !== first { web.goBack() }
     }
 
     private func hide(keep: Bool) {
@@ -66,6 +72,7 @@ class SiteController: UIViewController, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if loading != nil { first = webView.backForwardList.currentItem }
         finish(nil)
     }
 

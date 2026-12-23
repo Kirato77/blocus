@@ -35,6 +35,7 @@ class SitePanel extends LinearLayout {
     private final ViewGroup parent;
     private final TextView label;
     private Loaded loading;
+    private String failure;
     private Runnable closed;
     private final OnBackPressedCallback back = new OnBackPressedCallback(false) {
         @Override
@@ -74,12 +75,15 @@ class SitePanel extends LinearLayout {
 
                 @Override
                 public void onPageFinished(WebView view, String url) {
-                    finish(null);
+                    // « Back » must not lead to the site asked for before this one.
+                    if (loading != null) view.clearHistory();
+                    finish(failure);
                 }
 
                 @Override
                 public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                    if (request.isForMainFrame()) finish(String.valueOf(error.getDescription()));
+                    // Its error page is still to come: answering now would take the end of that one for the next site's.
+                    if (request.isForMainFrame()) failure = String.valueOf(error.getDescription());
                 }
 
                 @Override
@@ -104,6 +108,7 @@ class SitePanel extends LinearLayout {
     void load(String url, Loaded loaded) {
         finish("remplacé");
         loading = loaded;
+        failure = null;
         web.loadUrl(url);
     }
 
