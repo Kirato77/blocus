@@ -94,6 +94,11 @@ assert.deepEqual([pc.page.links.length, pc.page.link.name, pc.page.link.address]
 assert.ok(tablet.page.link, 'the tablet did not keep the key')
 assert.equal(tablet.page.link.key, pc.page.link.key)
 assert.equal(tablet.page.pairing, null)
+// A link of 0.10.0 does not say whose it is: learned at the next exchange.
+const { id } = pc.page.link
+delete pc.page.link.id
+await pc.page.syncOnce()
+assert.ok(id && pc.page.link.id === id)
 
 const agree = async () => { await pc.page.syncOnce(); assert.equal(await pc.page.planPrint(), await tablet.page.planPrint(), `the two devices differ (${pc.page.state})`) }
 await agree()
@@ -259,6 +264,28 @@ pc.page.forgetLinks(pc.page.links.filter(link => link.name === 'Téléphone'))
 assert.deepEqual(plain(pc.page.links.map(link => link.name)), ['Tablette'])
 await meet('Tablette')
 assert.equal(pc.page.shown, 'Synchronisé')
+
+// Of 0.10.0, which does not say who it is and can lose notes between three devices: kept with one device, refused with two.
+{
+  const old = await device({ mobile: adapter('Ancienne') })
+  const key = '11'.repeat(32)
+  old.storage.set('blocus-appareil', JSON.stringify({ key, name: 'ton ordinateur', mine: 'Ancienne' }))
+  const last = await device({ mobile: adapter('Ancienne'), storage: old.storage })
+  const silent = async (address, question) => {
+    const answer = await last.window.blocusCall(new Uint8Array(question))
+    const about = `réponse ${Buffer.from(question.subarray(0, 12)).toString('hex')}`
+    const { head, body } = await last.page.unseal(key, about, answer)
+    delete head.id
+    return new Response(await last.page.seal(key, about, head, body))
+  }
+  const link = { key, address: '10.0.0.40', name: 'Ancienne', met: true }
+  const one = await device({ planner: start(), call: silent, storage: new Map([['blocus-appareil', JSON.stringify(link)]]) })
+  assert.equal(await one.page.syncOnce(), true)
+  const two = await device({ planner: start(), call: silent, storage: new Map([['blocus-appareil', JSON.stringify([link, { ...link, key: '22'.repeat(32), name: 'Autre' }])]]) })
+  course(two).notes = 'Pas pour elle.'
+  await assert.rejects(two.page.syncOnce(), /mets Blocus à jour/)
+  assert.notEqual(course(last).notes, 'Pas pour elle.')
+}
 
 // A link of 0.10.0: one object, without a list.
 const former = new Map([['blocus-appareil', JSON.stringify({ key: '11'.repeat(32), address: '10.0.0.9', name: 'Ancienne', met: true })]])

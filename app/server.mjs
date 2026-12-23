@@ -858,13 +858,13 @@ export async function neighbours() {
   return found
 }
 
-// The last look around. On the same network, the next one waits ten minutes, then twice as long each time, up to an hour:
-// a campus network does not like a computer that knocks at every door again and again.
+// The last look around. On the same network, the next one waits a minute (the other device joins a little later), then twice
+// as long each time, up to an hour: a campus network does not like a computer that knocks at every door again and again.
 let around = { from: '', at: 0, wait: 0, found: [] }
 function neighboursNow() {
   const from = ownAddresses().join()
   const same = around.from === from
-  if (!same || Date.now() - around.at > around.wait) around = { from, at: Date.now(), wait: same ? Math.min(around.wait * 2, 3600_000) : 600_000, found: neighbours() }
+  if (!same || Date.now() - around.at > around.wait) around = { from, at: Date.now(), wait: same ? Math.min(around.wait * 2, 3600_000) : 60_000, found: neighbours() }
   return around.found
 }
 

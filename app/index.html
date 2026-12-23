@@ -1090,10 +1090,10 @@
 
     // On the tablet: the two questions that are not sealed yet, only while its window is open, and one computer at a time.
     async function pairAnswer({ hello, nonce }) {
-      if (!pairing || pairing.number) return null
+      if (!pairing?.show || pairing.number) return null
       if (isKey(hello)) {
         const mine = await newKeys()
-        if (!pairing || pairing.number) return null
+        if (!pairing?.show || pairing.number) return null
         Object.assign(pairing, { mine, theirs: hello })
         return utf8.encode(JSON.stringify({ open: mine.open, proof: await proofOf(mine.open, hello, mine.nonce) }))
       }
@@ -1263,6 +1263,9 @@
       if (dirty()) await flush()
       let mine = await planPrint()
       let { head } = await askDevice(link, 'bonjour', { print: mine })
+      // 0.10.0 joins the notes of two devices, but can lose some between three. It does not say who it is.
+      if (devices.length > 1 && !head.id) throw new Error('mets Blocus à jour dessus, pour garder plus de deux appareils synchronisés')
+      if (head.id && head.id !== link.id) changeLink(link, { id: head.id })
       const before = `${mine} ${head.print}`
       if (head.print !== mine && talk.settled !== before) {
         const sent = writtenIn(data)

@@ -142,7 +142,7 @@ Ensuite :
 - Sans réseau commun, chacun continue de son côté. Tout est réuni à la prochaine rencontre, selon les règles ci-dessous.
 - Rien ne bouge pendant que tu écris, qu'une fenêtre ou un PDF est ouvert, ou que l'IA répond : l'échange attend.
 - « Copier les fichiers des cours », sur l'ordinateur, envoie les PDF qui manquent de chaque côté. Blocus montre d'abord leur nombre et leur taille, et n'en remplace aucun.
-- Un ordinateur s'associe à autant d'appareils que tu veux : recommence les mêmes étapes pour chacun. Ils passent tous par lui : ce que tu fais sur le téléphone arrive sur la tablette quand l'ordinateur a vu les deux.
+- Un ordinateur s'associe à autant d'appareils que tu veux : recommence les mêmes étapes pour chacun. Ils passent tous par lui : ce que tu fais sur le téléphone arrive sur la tablette quand l'ordinateur a vu les deux. À partir de deux, tous doivent avoir la version 0.10.1 ou plus récente.
 - Si l'adresse d'un appareil change, l'ordinateur le retrouve tout seul sur le Wi-Fi.
 
 Si l'appareil n'est pas trouvé, ouvre « L'appareil n'est pas trouvé ? » et tape l'adresse affichée dessus. Certains Wi-Fi (campus, résidence, box avec l'isolation des appareils activée) empêchent les appareils de se voir : utilise le partage de connexion de ton téléphone ou de ton ordinateur, ou un fichier. Android 17 et iOS demandent l'autorisation d'utiliser le réseau local : accepte-la.
