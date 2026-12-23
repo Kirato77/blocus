@@ -1038,6 +1038,9 @@
       return null
     }
     async function showCode() {
+      // The window takes a moment to come: a second press would show a second code, and only one works.
+      if (pairing) return
+      pairing = {}
       try {
         const { name, addresses } = await mobile.listen(true)
         const code = newCode()
@@ -1054,7 +1057,7 @@
         if (!paired) return link ? null : mobile.silent()
         render()
         toast('Associé à ton ordinateur.')
-      } catch (error) { inform('Association impossible', error.message) }
+      } catch (error) { pairing = null; inform('Association impossible', error.message) }
     }
 
     // ---- On the computer: the questions

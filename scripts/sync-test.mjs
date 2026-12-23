@@ -29,6 +29,8 @@ tablet = await device({ mobile: phone })
 
 // The code on the tablet, typed on the computer in small letters, with its spaces.
 tablet.page.showCode()
+// Pressed twice: still one window, with the code that works.
+await tablet.page.showCode()
 for (let n = 0; n < 200 && !tablet.code; n++) await new Promise(done => setTimeout(done, 10))
 await new Promise(done => setTimeout(done, 50))
 assert.match(tablet.code, /^([A-HJ-NP-Z2-9]{4} ){2}[A-HJ-NP-Z2-9]{4}$/)
