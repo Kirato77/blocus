@@ -594,7 +594,7 @@
 
   // Draws only the pages near the screen: a phone cannot hold a hundred slides in memory.
   async function showPdf(path, content, count, start) {
-    const pdf = await openPdf(path)
+    const pdf = await openPdf(await readBytes(path))
     const first = (await pdf.getPage(1)).getViewport({ scale: 1 })
     const shape = (holder, { width, height }) => { holder.style.aspectRatio = `${width} / ${height}`; holder.style.setProperty('--ratio', width / height) }
     const draw = async (holder, number) => {
