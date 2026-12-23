@@ -764,7 +764,7 @@
         stage.querySelectorAll('.cut-frame').forEach(item => item.remove())
         frames.forEach((frame, index) => {
           if (frame.path !== frames[current].path || frame.page !== frames[current].page) return
-          const box = element('div', { className: `cut-frame${index === current ? ' current' : ''}`, tabIndex: index === current ? 0 : -1, role: 'group', ariaLabel: 'Cadre de l’énoncé. Flèches : déplacer. Majuscule et flèches : agrandir ou réduire.' })
+          const box = element('div', { className: `cut-frame${index === current ? ' current' : ''}`, tabIndex: index === current ? 0 : -1, role: 'group', ariaLabel: 'Cadre à découper. Flèches : déplacer. Majuscule et flèches : agrandir ou réduire.' })
           Object.assign(box.style, { left: `${frame.x * 100}%`, top: `${frame.y * 100}%`, width: `${frame.w * 100}%`, height: `${frame.h * 100}%` })
           stage.append(box)
         })
@@ -983,6 +983,11 @@
     },
     pen: {
       withPdfs, statement, editFrames, bundle,
+      // A piece of a page, framed by the student. Null when they change their mind.
+      async cutPicture(code, paths, start) {
+        const frames = await editFrames(code, paths, start)
+        return frames && withPdfs(code, async open => png((await cutOut(open, frames)).canvas))
+      },
       // One new name each time: an app can keep the picture it has already seen under a name.
       async copy(canvas) { await Natif.copyImage({ path: await outgoing(`enonce-${Date.now()}.png`, await png(canvas), 'stylet') }) },
       share: async (name, content) => shareFile(name, content instanceof Blob ? content : await png(content)),

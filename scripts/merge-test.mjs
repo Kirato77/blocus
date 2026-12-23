@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { loadPage, plain } from './page.mjs'
 
-const { normalize, mergePlanners, stampChanges, textsOf, describeChanges, isProgram, splitFiles } = loadPage('{ normalize, mergePlanners, stampChanges, textsOf, describeChanges, isProgram, splitFiles }')
+const { normalize, mergePlanners, stampChanges, textsOf, describeChanges, isProgram } = loadPage('{ normalize, mergePlanners, stampChanges, textsOf, describeChanges, isProgram }')
 
 const sheet = (id, more) => ({ id, chapter: 'A', title: `Fiche ${id}`, summary: 'Texte.', ...more })
 const start = () => normalize({ settings: { title: 'Blocus', sites: ['https://a.example'] }, courses: [
@@ -139,15 +139,5 @@ for (let run = 0; run < 60; run++) {
     }
     for (const entry of devices) { entry.planner = plain(both); entry.known = textsOf(entry.planner) }
   }
-}
-// Files too long for the AI, cut in parts: every page once, in order, and no part over the limit.
-{
-  const files = [{ path: 'a.pdf', sizes: [30, 30, 0, 30] }, { path: 'b.pdf', sizes: Array(10).fill(25) }, { path: 'c.txt', sizes: [500] }, { path: 'd.pdf', sizes: [10] }]
-  const parts = plain(splitFiles(files, 100))
-  const size = part => part.reduce((sum, { path, from, to }) => sum + files.find(file => file.path === path).sizes.slice(from - 1, to).reduce((a, b) => a + b, 0), 0)
-  assert.ok(parts.every(part => size(part) <= 100 || (part.length === 1 && part[0].path === 'c.txt')), JSON.stringify(parts))
-  for (const { path, sizes } of files) assert.deepEqual(parts.flat().filter(piece => piece.path === path).flatMap(({ from, to }) => Array.from({ length: to - from + 1 }, (_, index) => from + index)), sizes.map((_, index) => index + 1))
-  assert.equal(plain(splitFiles([{ path: 'a.pdf', sizes: [40] }, { path: 'b.pdf', sizes: [40] }], 100)).length, 1)
-  assert.equal(plain(splitFiles([{ path: 'a.pdf', sizes: [40, 30] }, { path: 'b.pdf', sizes: [40, 30] }], 100)).length, 2, 'a file that fits is not cut')
 }
 console.log('Merge tests OK')

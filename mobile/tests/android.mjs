@@ -378,7 +378,7 @@ try {
   assert.deepEqual(await page.evaluate(`(() => { const [course] = data.courses; return [Object.keys(course.academyState).sort().join(), course.errors.length, course.academy.concepts.length] })()`), ['arbre,ex,tp', 1, 2], 'the merge lost something')
 
   step('sheets from the course files, by the AI app')
-  await goTo('#/academy/ESSAI1/ajouter', 'Coche les fichiers')
+  await goTo('#/academy/ESSAI1/ajouter', 'Préparer le cours avec l’IA')
   await until(() => page.evaluate(`(() => { const box = [...document.querySelectorAll('.check-list label')].find(item => item.textContent.includes('arbres.pdf'))?.querySelector('input'); box?.click(); return Boolean(box) })()`), 'the course file is not in the list')
   await click('Envoyer à mon IA (1 fichier)')
   await sees('Joindre les fichiers du cours')
@@ -389,9 +389,18 @@ try {
   await until(() => page.evaluate(`data.courses[0].academy.concepts.some(item => item.title === 'Forêt collée')`), 'the pasted sheets were not added')
   await goTo('#/academy/ESSAI1/notion/arbre', 'Expliquer avec l’IA')
 
-  step('the camera')
+  step('a diagram cut out of the slides')
   await click('Modifier')
   await sees('Prendre une photo')
+  await click('Découper dans un PDF du cours')
+  await until(() => page.evaluate(`document.querySelector('.cut-frame.current')?.offsetWidth > 0`), 'no frame on the page')
+  await shot('12-decoupe')
+  await click('Valider')
+  await until(() => page.evaluate(`document.querySelector('dialog img')?.naturalWidth > 0`), 'the piece of the page is not shown')
+  await click('Ajouter', 'document.querySelector("dialog")')
+  await until(() => page.evaluate(`/\\(Images\\/arbres [0-9a-f]{6}\\.png\\)/.test(document.querySelector('.picture-field textarea').value)`), 'the diagram is not in the sheet')
+
+  step('the camera')
   await click('Prendre une photo')
   await until(() => /camera/i.test(onTop()), 'the camera did not open')
   await wait(4000)

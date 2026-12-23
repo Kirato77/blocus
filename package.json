@@ -1,7 +1,7 @@
 {
   "name": "blocus",
   "productName": "Blocus",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "private": true,
   "description": "Planificateur de blocus hors ligne : examens, plan du jour, fiches de révision, téléchargement des cours Moodle et IA locale.",
   "author": "Kirato77",
@@ -15,7 +15,7 @@
   "scripts": {
     "start": "electron .",
     "serve": "node app/server.mjs",
-    "test": "node app/server.mjs --test && node scripts/merge-test.mjs && node scripts/sync-test.mjs && node scripts/sites-test.mjs && node scripts/update-test.mjs",
+    "test": "node app/server.mjs --test && node scripts/merge-test.mjs && node scripts/sync-test.mjs && node scripts/prepare-test.mjs && node scripts/sites-test.mjs && node scripts/update-test.mjs",
     "dist": "electron-builder --publish never",
     "smoke": "node scripts/smoke.mjs"
   },

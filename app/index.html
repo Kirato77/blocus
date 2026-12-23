@@ -194,6 +194,7 @@
     .check-list { display: grid; gap: 4px; max-height: 340px; overflow: auto; padding: 4px 0; }
     .check-list label { display: flex; gap: 8px; align-items: baseline; font-size: .9rem; overflow-wrap: anywhere; }
     .check-list small { color: var(--muted); }
+    .file-row { display: flex; gap: 12px; align-items: baseline; justify-content: space-between; }
     .pair-code { font: 600 1.7rem/1.3 ui-monospace, "JetBrains Mono", monospace; letter-spacing: .06em; text-align: center; user-select: all; }
     .danger { color: var(--danger); }
     .btn.danger { border-color: color-mix(in srgb, var(--danger) 40%, var(--line)); }
@@ -552,7 +553,7 @@
     function blankCourse(code = '') {
       return { code, title: '', hue: Math.round((data?.courses.length ?? 0) * 137.5 % 360), exams: [], skip: false,
         material: '', rules: '', method: '', notes: '', links: [], pages: [], files: [], ignored: [], tasks: [],
-        academy: { concepts: [], exercises: [] }, academyState: {}, planned: {}, errors: [], stamps: {} }
+        academy: { concepts: [], exercises: [] }, academyState: {}, planned: {}, errors: [], noSheet: {}, quotes: [], stamps: {} }
     }
 
     // What is read may come from an older version, a file edited by hand or a friend: a wrong type must never break a page.
@@ -599,6 +600,10 @@
           planned: Object.fromEntries(Object.entries(isObject(course.planned) ? course.planned : {}).filter(([date, count]) => validDate(date) && Number.isInteger(count))),
           errors: list(course.errors).filter(entry => typeof entry?.sheet === 'string' && typeof entry.text === 'string' && validDate(entry.date))
             .map(({ sheet, date, text }) => ({ sheet, date, text: text.slice(0, 8000) })),
+          // See « The sheets of a whole course ».
+          noSheet: Object.fromEntries(Object.entries(isObject(course.noSheet) ? course.noSheet : {}).map(([path, pages]) => [path, list(pages).filter(Number.isInteger)])),
+          quotes: list(course.quotes).filter(entry => typeof entry?.text === 'string' && typeof entry.path === 'string')
+            .map(({ text, path, page }) => ({ text: text.slice(0, 1000), path, page: Number.isInteger(page) && page > 0 ? page : null })),
           stamps: normalizeStamps(course.stamps),
         })),
       }
@@ -623,14 +628,15 @@
     // the time of its last change, on whichever device; a stamp without a record means that it was deleted then.
     // Stamps start with version 0.8.0: a record without one counts as the oldest, and nothing is deleted without one.
     const recordLists = { fichier: [course => course.files, file => file.path], tache: [course => course.tasks, task => task.text],
-      notion: [course => course.academy.concepts, item => item.id], exercice: [course => course.academy.exercises, item => item.id], erreur: [course => course.errors, entry => `${entry.sheet} ${entry.date}`] }
-    const recordMaps = { etat: 'academyState', jour: 'planned' }
+      notion: [course => course.academy.concepts, item => item.id], exercice: [course => course.academy.exercises, item => item.id], erreur: [course => course.errors, entry => `${entry.sheet} ${entry.date}`],
+      consigne: [course => course.quotes, entry => signOf(entry.text)] }
+    const recordMaps = { etat: 'academyState', jour: 'planned', lu: 'noSheet' }
     // Each device has its own AI.
     const ownSettings = ['aiTool', 'aiModel', 'ai']
 
     function recordsOf(course) {
       const records = new Map()
-      const { code, stamps, files, tasks, academy, academyState, planned, errors, ...fields } = course
+      const { code, stamps, files, tasks, academy, academyState, planned, errors, noSheet, quotes, ...fields } = course
       for (const [name, value] of Object.entries(fields)) records.set(`champ/${name}`, value)
       for (const [kind, [items, name]] of Object.entries(recordLists)) {
         for (const item of items(course)) {
@@ -784,7 +790,7 @@
         const [was, is] = [before.get(scope) ?? new Map(), after.get(scope) ?? new Map()]
         for (const key of new Set([...was.keys(), ...is.keys()])) {
           const kind = key.slice(0, key.indexOf('/'))
-          if (was.get(key) !== is.get(key)) count[{ exercice: 'notion', reglage: 'champ', jour: 'champ' }[kind] ?? kind]++
+          if (was.get(key) !== is.get(key)) count[{ exercice: 'notion', reglage: 'champ', jour: 'champ', lu: 'champ', consigne: 'champ' }[kind] ?? kind]++
         }
       }
       const lines = [count.cours && plural(count.cours, 'cours', 'cours'), count.notion && plural(count.notion, 'fiche'), count.etat && plural(count.etat, 'progression'),
@@ -921,7 +927,7 @@
     let typedAt = 0
     document.addEventListener('input', () => { typedAt = Date.now() }, true)
     const occupied = () => Boolean(conflict || document.querySelector('dialog[open], .toast button') || Date.now() - typedAt < 4000 ||
-      ui.generate?.reading || [...aiSessions.values()].some(session => session.controller) || Object.values(downloads).some(download => download.running))
+      [...aiSessions.values()].some(session => session.controller && !session.raw) || Object.values(downloads).some(download => download.running))
     // The other device's planner and this one's, made one.
     let receivedAt = 0
     function takePlanner(planner) {
@@ -1688,6 +1694,7 @@
           course.material && [h('h3', {}, 'À étudier'), h('p', { style: 'white-space: pre-line' }, course.material)],
           course.rules && h('details', {}, h('summary', {}, 'Consignes de l’examen'), h('p', { style: 'white-space: pre-line' }, course.rules)),
           course.method && h('details', {}, h('summary', {}, 'Méthode de révision'), h('p', { style: 'white-space: pre-line' }, course.method))),
+        foundRules(course),
         filesSection(course),
         groups.size > 0 && h('div', { class: 'stack', style: 'gap: 4px' },
           h('h3', {}, 'Liens'),
@@ -2235,6 +2242,9 @@
         course.academyState = {}
         course.planned = {}
         course.errors = []
+        // Quotes of the course's own files.
+        course.quotes = []
+        course.noSheet = {}
         course.stamps = {}
       }
       saveFile('programme-blocus.json', 'application/json', JSON.stringify({ app: 'blocus', version: 2, data: program }, null, 1))
@@ -2975,8 +2985,10 @@
     // Accepts a Blocus export, a bare {concepts, exercises}, or an AI answer with the JSON inside a code block.
     function parseAcademy(text) {
       const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/)?.[1]
-      const raw = fenced ?? text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)
-      const value = JSON.parse(raw)
+      const whole = text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)
+      let value
+      // A sheet can hold a ``` of its own, which ends the first match too early.
+      try { value = JSON.parse(fenced ?? whole) } catch { value = JSON.parse(whole) }
       const academy = value?.app === 'blocus-academy' ? { ...value.academy, images: value.images } : value
       if (!Array.isArray(academy?.concepts) && !Array.isArray(academy?.exercises)) throw new Error('Pas de fiches dans ce texte.')
       return academy
@@ -3161,11 +3173,21 @@
       field.addEventListener('paste', event => take(event, event.clipboardData))
       field.addEventListener('dragover', event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault() })
       field.addEventListener('drop', event => take(event, event.dataTransfer))
+      // A diagram of the slides, framed by the student.
+      const cut = async () => {
+        const item = [...course.academy.concepts, ...course.academy.exercises].find(entry => entry.id === ui.academyItem?.id)
+        const [path, ...others] = await pdfsHere(course, item?.sources ?? [])
+        if (!path) return
+        const page = item?.sources.find(source => source.path === path)?.page ?? 1
+        const picture = await mobile.pen.cutPicture(course.code, [path, ...others], [{ path, page, x: 0.1, y: 0.25, w: 0.8, h: 0.5 }])
+        if (picture) addPictures(course, field, [new File([picture], `${path.split('/').at(-1).replace(/\.pdf$/i, '')}.png`, { type: 'image/png' })])
+      }
       const pick = (label, props) => {
         const input = h('input', { type: 'file', accept: 'image/*', hidden: true, ...props, onchange: () => { const files = [...input.files]; input.value = ''; addPictures(course, field, files) } })
         return [h('button', { type: 'button', class: 'link-btn small', onclick: () => input.click() }, label), input]
       }
-      return h('div', { class: 'picture-field' }, field, h('div', { class: 'row', style: 'gap: 4px 16px' }, pick('Ajouter une image', { multiple: true }), mobile && pick('Prendre une photo', { capture: 'environment' })))
+      return h('div', { class: 'picture-field' }, field, h('div', { class: 'row', style: 'gap: 4px 16px' }, pick('Ajouter une image', { multiple: true }), mobile && pick('Prendre une photo', { capture: 'environment' }),
+        mobile && h('button', { type: 'button', class: 'link-btn small', onclick: cut }, 'Découper dans un PDF du cours')))
     }
 
     // Deeper indentation opens a nested list; an indented line that is not an item continues the item it belongs to.
@@ -3235,24 +3257,27 @@
         'Ce que je veux surtout comprendre : '].join('\n\n')
     }
 
-    function generatePrompt(course, { local = false, chapter = '', existing = [], part = null, files = [] } = {}) {
+    function generatePrompt(course, { local = false, chapter = '', existing = [], part = null, files = [], rest = null } = {}) {
       const schema = {
         concepts: [{ id: 'pgcd-bezout', chapter: 'Chapitre 2 · Arithmétique', title: 'Identité de Bézout',
           summary: '…', intuition: '…', formal: '…', example: '…', pitfalls: '- …\n- …',
           questions: [{ q: '…', a: '…' }], sources: [{ path: 'chemin/du/fichier.pdf', page: 12 }] }],
         exercises: [{ id: 'preuve-bezout', chapter: 'Chapitre 2 · Arithmétique', title: '…', kind: 'preuve | examen | exercice',
           statement: '…', steps: [{ title: '…', text: '…' }], concepts: ['pgcd-bezout'], sources: [{ path: '…', page: 3 }] }],
+        consignes: [{ text: '…', path: '…', page: 2 }],
       }
       return [`Je révise le cours ${course.code} « ${course.title} »${examLabel(course)}. ${local ? 'Le texte des fichiers du cours suit, entre balises <cours>, avec les numéros de page.' : 'Je te joins les slides d’un chapitre.'}`,
         course.material && `Matière de l’examen : ${course.material}`,
         part && `Ces fichiers sont longs : voici la partie ${part[0]} sur ${part[1]}. Fais les fiches de cette partie seulement.`,
         files.length > 0 && `Fichiers joints, avec le chemin à écrire dans « sources » : ${files.join(' ; ')}.`,
-        chapter && `Mets toutes les fiches dans le chapitre « ${chapter} ».`,
+rest && `Ce fichier a déjà des fiches, ou une partie. Lis ${rest} et écris seulement les fiches qui manquent : ce qui peut être demandé à l’examen et qui n’est dans aucune fiche déjà écrite. Pour un plan, un titre, un rappel, un exemple déjà traité ou une bibliographie, n’écris rien : des listes vides sont une bonne réponse.`,
+        chapter ? `Mets toutes les fiches dans le chapitre « ${chapter} ».`
+          : `Mets les fiches d’un même fichier dans un seul chapitre, avec son numéro et son titre.${course.academy.concepts.length ? ` Chapitres déjà créés, à reprendre tels quels si le fichier en fait partie (exercices et examens compris) : ${chaptersOf(course).slice(0, 60).join(' ; ')}.` : ''}`,
         existing.length > 0 && `Fiches déjà écrites pour ce cours, avec leur identifiant entre crochets (ne les refais pas ; cite ces identifiants dans « concepts » quand un exercice s’en sert) : ${existing.slice(0, 200).join(' ; ')}`,
         local && 'Dans « sources », reprends exactement le chemin donné dans fichier="…" et le numéro de [page N] où la notion apparaît.',
         course.rules && `Consignes de l’examen : ${course.rules}`,
         'Construis des fiches de révision pour l’application Blocus :',
-        '- une fiche par notion importante, dans l’ordre du cours, en français simple ;\n- « summary » : l’idée en deux ou trois phrases ; « intuition » : une image ou une analogie ; « formal » : la définition ou le théorème exact ; « example » : un exemple pas à pas ; « pitfalls » : les erreurs classiques, en liste « - » ;\n- deux ou trois questions de rappel par fiche, avec une réponse courte ;\n- les démonstrations à connaître et des exercices types, découpés en étapes courtes ;\n- si un fichier est un ancien examen ou une série d’exercices : un exercice par question (« kind » : « examen » pour un examen), avec l’énoncé complet et la solution en étapes, sans nouvelle notion ; si une formule est abîmée dans le texte reçu, signale-le dans l’énoncé au lieu de deviner ;\n- dans « sources », le nom du fichier et la page de la slide où la notion apparaît ;\n- écris les formules en texte simple (∀, ∃, ≡, ≤, ∑, √, n!, C(n,k)) entre `accents graves`, sans LaTeX.',
+        '- une fiche par notion importante, dans l’ordre du cours, en français simple, sans laisser de côté une notion du fichier ;\n- « summary » : l’idée en deux ou trois phrases ; « intuition » : une image ou une analogie ; « formal » : la définition ou le théorème exact ; « example » : un exemple pas à pas ; « pitfalls » : les erreurs classiques, en liste « - » ;\n- deux ou trois questions de rappel par fiche, avec une réponse courte ;\n- les démonstrations à connaître et des exercices types, découpés en étapes courtes ;\n- si un fichier est un ancien examen ou une série d’exercices : un exercice par question (« kind » : « examen » pour un examen), avec l’énoncé complet et la solution en étapes, sans nouvelle notion ; si une formule est abîmée dans le texte reçu, signale-le dans l’énoncé au lieu de deviner ;\n- dans « sources », le nom du fichier et la page de la slide où la notion apparaît, une source par page quand elle en occupe plusieurs ;\n- « consignes » : seulement si le fichier dit comment se passe l’examen, ce qui est à connaître ou non, ou ce qui est permis. Recopie la phrase exacte, avec sa page. Sinon, une liste vide ;\n- écris les formules en texte simple (∀, ∃, ≡, ≤, ∑, √, n!, C(n,k)) entre `accents graves`, sans LaTeX.',
         'Vérifie chaque énoncé avec le cours : une erreur dans une fiche coûte cher à l’examen. Réponds UNIQUEMENT avec un bloc ```json au format suivant :',
         JSON.stringify(schema, null, 1)].filter(Boolean).join('\n\n')
     }
@@ -3417,19 +3442,20 @@
     }
 
     // Starts (or restarts) a conversation shown in the page at `key`. Without a local AI, opens the web dialog instead.
-    function tutor(key, { course, ask: question, context, sources = [], system, long = false, raw = false, suggestions = [], web, onDone, parsed = null, part = null }) {
+    function tutor(key, { course, ask: question, context, sources = [], system, long = false, raw = false, suggestions = [], web, onDone }) {
       const tool = aiTool()
       if (!tool) return openAI({ ...web ?? { title: 'Demander à l’IA', prompt: `${context}\n\n${question}` }, course, sources })
       const running = aiSessions.get(key)
       if (running?.controller) return
-      const session = { key, code: course.code, tool, system: system ?? tutorRules(course), context, sources, long, raw, suggestions, onDone, parsed, part, messages: [] }
+      const session = { key, code: course.code, tool, system: system ?? tutorRules(course), context, sources, long, raw, suggestions, onDone, messages: [] }
       aiSessions.set(key, session)
       aiSend(session, question)
+      return session
     }
 
     function aiSend(session, question) {
       session.messages.push({ role: 'user', text: question }, { role: 'assistant', text: '', pending: true })
-      run(session)
+      session.done = run(session)
       render()
     }
 
@@ -3452,7 +3478,7 @@
           body: JSON.stringify({ tool: tool.id, model: aiModel(tool), system: session.system, prompt: aiPrompt(session), code: session.code, sources: session.sources, long: session.long, strict: session.raw }),
         })
         // Blocus's own refusals are already in plain French; only the AI tool's messages need translating.
-        if (!response.ok) throw Object.assign(new Error(await response.text() || `Erreur ${response.status}`), { plain: true })
+        if (!response.ok) throw Object.assign(new Error(await response.text() || `Erreur ${response.status}`), { plain: true, status: response.status })
         const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
         let buffer = ''
         for (;;) {
@@ -3470,7 +3496,9 @@
         if (!answer.text.trim()) throw new Error('Réponse vide.')
       } catch (error) {
         if (error.name === 'AbortError') answer.stopped = true
-        else answer.error = error.plain ? error.message : friendlyAIError(error.message === 'Failed to fetch' ? 'Blocus ne répond plus : relance l’app.' : error.message, tool)
+        // The file itself is refused: too long, or without text.
+        answer.unread = [413, 422].includes(error.status)
+        if (!answer.stopped) answer.error = error.plain ? error.message : friendlyAIError(error.message === 'Failed to fetch' ? 'Blocus ne répond plus : relance l’app.' : error.message, tool)
       }
       answer.pending = false
       session.controller = null
@@ -3489,7 +3517,7 @@
     }
 
     const answerBody = (session, message) => session.raw
-      ? [h('p', { class: 'ai-wait' }, session.part ? `Partie ${session.part[0]} sur ${session.part[1]} · ` : '', message.text ? `Rédaction des fiches · ${Math.round(message.text.length / 1000)} k caractères reçus` : 'Lecture des fichiers et préparation')]
+      ? [h('p', { class: 'ai-wait' }, message.text ? `Rédaction des fiches · ${Math.round(message.text.length / 1000)} k caractères reçus` : 'Lecture des fichiers et préparation')]
       : message.text ? [message.notice && h('p', { class: 'warn-note small' }, message.notice), aiRich(message.text, session)] : [h('p', { class: 'ai-wait' }, 'Réflexion')]
     // AI answers are Markdown: headings become bold lines and rules disappear; the rest is what sheets already use.
     const aiRich = (text, session) => citeLinks(rich(text.replace(/^#{1,6}[ \t]+(.+?)[ \t]*#*$/gm, '**$1**').replace(/^[ \t]*(-{3,}|\*{3,})[ \t]*$/gm, '')), session)
@@ -3525,7 +3553,7 @@
     }
 
     // The conversation at `key`, if one was started: answers, a follow-up box, Stop and Close.
-    function aiPanel(key, extra) {
+    function aiPanel(key) {
       const session = aiSessions.get(key)
       if (!session) return null
       const busy = Boolean(session.controller)
@@ -3542,12 +3570,6 @@
             message.error ? h('p', {}, message.error)
               : message.pending ? answerBody(session, message)
                 : session.raw ? null : [message.notice && h('p', { class: 'warn-note small' }, message.notice), aiRich(message.text, session), message.stopped && h('p', { class: 'muted small' }, 'Arrêté.')])),
-        !busy && session.raw && (session.messages.at(-1).error || session.messages.at(-1).stopped) && h('div', {}, h('button', { type: 'button', class: 'btn', onclick: () => {
-          session.messages.splice(-1, 1, { role: 'assistant', text: '', pending: true })
-          run(session)
-          render()
-        } }, session.part ? `Réessayer la partie ${session.part[0]}` : 'Réessayer')),
-        extra?.(session),
         !busy && !session.raw && session.suggestions.length > 0 && h('div', { class: 'actions', style: 'margin-top: 0' },
           session.suggestions.map(text => h('button', { type: 'button', class: 'btn', onclick: () => aiSend(session, text) }, text))),
         !session.raw && h('form', { class: 'ai-form', onsubmit: event => {
@@ -3678,7 +3700,7 @@
           h('p', {}, 'Academy découpe un cours en fiches courtes : l’essentiel, une intuition, l’énoncé exact, un exemple, les pièges, et des questions pour vérifier que c’est compris. Chaque fiche renvoie à la bonne page du cours, et l’IA t’explique ce qui coince.'),
           !token && h('p', { class: 'muted small' }, 'Page ouverte hors de l’app : les fiches rangées dans ton dossier n’apparaissent que dans l’app Blocus.'),
           h('div', { class: 'actions' },
-            h('button', { type: 'button', class: 'btn primary', onclick: () => go('create') }, aiTool() ? [icon('ai'), 'Créer les fiches avec l’IA'] : 'Créer les fiches de ce cours')))
+            h('button', { type: 'button', class: 'btn primary', onclick: () => go('create') }, aiTool() ? [icon('ai'), 'Préparer ce cours avec l’IA'] : 'Préparer ce cours')))
       }
       return h('section', { class: 'panel stack', ...color(course) },
         h('div', { class: 'detail-head' },
@@ -3899,6 +3921,14 @@
       show()
     }
 
+    // The course's PDFs on this device, the sources of a sheet first. Says so when there are none.
+    async function pdfsHere(course, sources) {
+      const present = []
+      for (const path of new Set([...sources, ...course.files].map(source => source.path).filter(path => /\.pdf$/i.test(path)))) if (await mobile.present(course.code, path)) present.push(path)
+      if (!present.length) await inform('Aucun PDF', 'Aucun PDF de ce cours n’est sur ton appareil. Sur la page du cours : « Tout télécharger » ou « Ajouter un fichier ».')
+      return present
+    }
+
     function openPen(course, exercise) {
       rememberSent(course, [exercise])
       // The planner can be read again while another app is in front: always the sheet it holds now.
@@ -3909,10 +3939,8 @@
         load: () => mobile.pen.withPdfs(course.code, open => mobile.pen.statement(open, live(), () => drawSheet(course, live()))),
         tools: (picture, show) => {
           const cut = async () => {
-            const paths = [...new Set([...exercise.sources, ...course.files].map(source => source.path).filter(path => /\.pdf$/i.test(path)))]
-            const present = []
-            for (const path of paths) if (await mobile.present(course.code, path)) present.push(path)
-            if (!present.length) return inform('Aucun PDF', 'Aucun PDF de ce cours n’est sur ton appareil. Sur la page du cours : « Tout télécharger » ou « Ajouter un fichier ».')
+            const present = await pdfsHere(course, exercise.sources)
+            if (!present.length) return
             const page = exercise.sources.find(source => source.path === present[0])?.page ?? 1
             const start = picture?.frames.length ? picture.frames : [{ path: present[0], page, x: 0.05, y: 0.05, w: 0.9, h: 0.4 }]
             const frames = await mobile.pen.editFrames(course.code, present, start)
@@ -4226,11 +4254,12 @@
       }
       const sheets = readAcademy(found)
       const failed = await unpackPictures(course.code, sheets, found.images)
-      const count = adoptAcademy(course, sheets)
-      if (!count) throw new Error('Aucune fiche valable dans ce texte.')
+      const count = takeSheets(course, { ...found, ...sheets })
+      if (!count && !list(found.consignes).length) throw new Error('Aucune fiche valable dans ce texte.')
       drafts.delete(`sheets ${course.code}`)
       save()
-      Object.assign(ui, { view: 'academy', academyCourse: course.code, academyItem: null })
+      // Without a tool the next file is waiting on this page.
+      Object.assign(ui, { view: 'academy', academyCourse: course.code, academyItem: !aiTool() && list(found.concepts).length && filesLeft(course) ? { kind: 'create' } : null })
       render()
       toast(`${plural(count, 'fiche ajoutée', 'fiches ajoutées')} : relis-les, l’IA peut se tromper.`)
       if (failed) notify(pictureNotice(failed))
@@ -4252,11 +4281,11 @@
       const tool = aiTool()
       return h('section', { class: 'panel stack', ...color(course) },
         h('div', { class: 'detail-head' }, h('span', { class: 'tag' }, course.code), h('h2', {}, 'Ajouter des fiches')),
-        (tool || mobile) && renderGenerate(course, tool),
+        token && renderGenerate(course, tool),
         h('details', { class: 'stack', open: !tool },
-          h('summary', {}, mobile ? 'La réponse de ton IA, ou un fichier de fiches' : tool ? 'Avec une IA dans ton navigateur, ou un fichier de fiches' : 'Avec ton IA, chapitre par chapitre'),
+          h('summary', {}, token ? 'La réponse de ton IA, ou un fichier de fiches' : 'Avec ton IA, chapitre par chapitre'),
           h('div', { class: 'stack', style: 'gap: 10px; margin-top: 10px' },
-            mobile ? h('div', {}, h('button', { type: 'button', class: 'btn', onclick: async () => {
+            token && !mobile ? null : mobile ? h('div', {}, h('button', { type: 'button', class: 'btn', onclick: async () => {
               const copied = await mobile.pasteText().catch(() => '')
               if (copied) return add(copied)
               result.textContent = 'Rien à coller : copie d’abord la réponse de ton IA.'
@@ -4278,101 +4307,256 @@
             h('button', { type: 'button', class: 'btn', onclick: () => newSheet(course, 'exercise') }, '+ Un exercice ou une démonstration'))))
     }
 
-    // The pages of these files in parts the AI can take one at a time. A file is only cut when it is too long by itself.
-    // Below the server's own limit (120 000): the page markers count too.
-    function splitFiles(files, limit = 100_000) {
+    // ---------- The sheets of a whole course ----------
+
+    // Written by the AI from the course's files, one file after the other, each kept as soon as it is written. What is left to do
+    // is read from the sheets themselves: the pages with text that none of them cites. So it can be stopped, and gone on with
+    // on another day or device. `course.noSheet`: the pages that the AI has read twice
+    // without a sheet to write, or that the student leaves. `course.quotes`: sentences about the exam found on the way.
+    const leastText = 80
+    const countsKey = 'blocus-pages'
+    let pageCounts = {}
+    try { pageCounts = JSON.parse(localStorage.getItem(countsKey)) ?? {} } catch {}
+    const countKey = (course, file) => `${course.code}/${file.path}/${file.size}`
+    // How many characters each page holds: long to read the first time, then kept in this browser.
+    let counting = false
+    async function countPages(course, files) {
+      if (counting) return
+      counting = true
+      try {
+        const left = files.filter(file => !pageCounts[countKey(course, file)])
+        while (left.length) {
+          const some = left.splice(0, 5)
+          const { files: read } = await api('POST', '/api/longueurs', { code: course.code, paths: some.map(file => file.path) })
+          for (const file of some) pageCounts[countKey(course, file)] = read.find(entry => entry.path === file.path)?.sizes ?? []
+          try { localStorage.setItem(countsKey, JSON.stringify(pageCounts)) } catch {}
+          if (ui.view === 'academy' && ui.academyItem?.kind === 'create') render()
+          else return
+        }
+      } catch {} finally { counting = false }
+    }
+    const textPages = sizes => sizes.flatMap((size, index) => size >= leastText ? [index + 1] : [])
+    // The pages with text that no sheet cites. An explanation often runs over two slides: the neighbours of a cited page count.
+    function pagesLeft(course, path, sizes) {
+      const covered = new Set(course.noSheet[path])
+      for (const item of [...course.academy.concepts, ...course.academy.exercises]) {
+        for (const source of item.sources) {
+          if (source.path !== path) continue
+          if (source.page) for (const near of [-1, 0, 1]) covered.add(source.page + near)
+          else if (sizes.length === 1) covered.add(1)
+        }
+      }
+      return textPages(sizes).filter(page => !covered.has(page))
+    }
+    // [1, 2, 3, 7] → [{ from: 1, to: 3 }, { from: 7, to: 7 }]
+    const rangesOf = pages => pages.reduce((ranges, page) => { if (ranges.at(-1)?.to === page - 1) ranges.at(-1).to = page; else ranges.push({ from: page, to: page }); return ranges }, [])
+    const rangeLabel = ranges => `p. ${ranges.map(({ from, to }) => from === to ? from : `${from}–${to}`).join(', ')}`
+    const pagesLabel = pages => rangeLabel(rangesOf(pages))
+    const titlesOf = course => [...course.academy.concepts, ...course.academy.exercises].map(item => `${item.title} [${item.id}]`)
+    // What the AI reads at once: whole pages, as many as fit, in at most 40 ranges.
+    function splitPages(path, sizes, pages, limit = 100_000) {
       const parts = [[]]
       let room = limit
-      const open = () => { if (parts.at(-1).length) parts.push([]); room = limit }
-      for (const { path, sizes } of files) {
-        const total = sizes.reduce((sum, size) => sum + size, 0)
-        if ((total > room && total <= limit) || parts.at(-1).length === 40) open()
-        sizes.forEach((size, index) => {
-          if (size > room) open()
-          const last = parts.at(-1).at(-1)
-          if (last?.path === path) last.to = index + 1
-          else parts.at(-1).push({ path, from: index + 1, to: index + 1 })
-          room -= size
-        })
+      for (const page of pages) {
+        const size = sizes[page - 1]
+        if (parts.at(-1).length && (size > room || (parts.at(-1).length === 40 && parts.at(-1).at(-1).to !== page - 1))) { parts.push([]); room = limit }
+        const last = parts.at(-1).at(-1)
+        if (last?.to === page - 1) last.to = page
+        else parts.at(-1).push({ path, from: page, to: page })
+        room -= size
       }
       return parts
     }
 
-    // Sheets written by the AI from the text of chosen course files, previewed before they are added. Without a tool (a phone
-    // without an API key), the files go to the student's own AI app, and its answer comes back by « Partager » or « Coller ».
+    const filesLeft = course => (localFiles[course.code]?.files ?? []).some(file => readable(file.path) && pagesLeft(course, file.path, pageCounts[countKey(course, file)] ?? []).length)
+
+    // Adds what an AI wrote. A page that the file does not have is no page, and a file is found again by its name.
+    function takeSheets(course, found) {
+      const files = [...(localFiles[course.code]?.files ?? []), ...course.files]
+      const nameOf = path => path.split('/').at(-1).toLowerCase()
+      const settle = source => {
+        if (typeof source?.path !== 'string') return source
+        const file = files.find(entry => entry.path === source.path) ?? files.find(entry => nameOf(entry.path) === nameOf(source.path))
+        const sizes = file && pageCounts[countKey(course, file)]
+        return { ...source, path: file?.path ?? source.path, page: sizes?.length && source.page > sizes.length ? null : source.page }
+      }
+      const settled = items => list(items).map(item => ({ ...item, sources: list(item?.sources).map(settle) }))
+      const count = adoptAcademy(course, { concepts: settled(found.concepts), exercises: settled(found.exercises) })
+      const known = new Set(course.quotes.map(entry => entry.text))
+      for (const entry of list(found.consignes).map(settle)) {
+        if (typeof entry?.text !== 'string' || typeof entry.path !== 'string' || !entry.text.trim() || known.has(entry.text.trim()) || `${course.material}\n${course.rules}`.includes(entry.text.trim())) continue
+        known.add(entry.text.trim())
+        course.quotes.push({ text: entry.text.trim().slice(0, 1000), path: entry.path, page: Number(entry.page) > 0 ? Math.floor(Number(entry.page)) : null })
+      }
+      return count
+    }
+
+    // One per course: { files, at, part, added (ids), refused, error, running }.
+    const preparing = Object.create(null)
+    async function prepare(code, files, chapter) {
+      const key = `create:${code}`
+      const job = preparing[code] = { files, at: 0, part: '', added: [], refused: [], error: '', running: true }
+      // The planner can be read again at any time (sync, another window): the course is looked up at each step.
+      const course = () => findCourse(code) ?? (() => { throw new Error('Ce cours n’existe plus.') })()
+      const ids = () => [...course().academy.concepts, ...course().academy.exercises].map(item => item.id)
+      const skip = message => Object.assign(new Error(message), { skip: true })
+      // False when the answer is no sheets: cut short most of the time, because the pages hold too much for one answer.
+      const write = async (sources, options) => {
+        const session = tutor(key, {
+          course: course(), raw: true, long: true, ask: 'Écris les fiches de ces pages.',
+          system: `${tutorRules(course())}\nTu écris des fiches de révision pour Blocus et tu réponds UNIQUEMENT avec un bloc de code json, sans texte autour.`,
+          context: generatePrompt(course(), { local: true, chapter, existing: titlesOf(course()), ...options }), sources,
+        })
+        if (!session) throw new Error('L’IA choisie n’est plus disponible.')
+        await session.done
+        const answer = session.messages.at(-1)
+        aiSessions.delete(key)
+        if (answer.stopped) throw new Error('Arrêté.')
+        if (answer.error) throw answer.unread ? skip(answer.error) : new Error(answer.error)
+        let found
+        try { found = parseAcademy(answer.text) } catch { return false }
+        const before = new Set(ids())
+        takeSheets(course(), found)
+        job.added.push(...ids().filter(id => !before.has(id)))
+        save()
+        return true
+      }
+      const readFile = async file => {
+        const sizes = pageCounts[countKey({ code }, file)] ??= (await api('POST', '/api/longueurs', { code, paths: [file.path] })).files[0]?.sizes ?? []
+        const all = textPages(sizes)
+        if (!all.length) throw skip('pas de texte lisible (scan ou images).')
+        const left = () => pagesLeft(course(), file.path, sizes)
+        let failures = 0
+        const readPages = async (pages, again) => {
+          const parts = splitPages(file.path, sizes, pages)
+          for (let index = 0; index < parts.length; index++) {
+            job.part = [again && 'relecture des pages sans fiche', parts.length > 1 && `partie ${index + 1} sur ${parts.length}`].filter(Boolean).join(', ')
+            if (await write(parts[index], again ? { rest: rangeLabel(parts[index]) } : { part: parts.length > 1 ? [index + 1, parts.length] : null })) continue
+            const numbers = parts[index].flatMap(({ from, to }) => Array.from({ length: to - from + 1 }, (_, n) => from + n))
+            if (++failures === 4 || numbers.length === 1) throw skip('l’IA n’a pas renvoyé des fiches lisibles.')
+            const half = Math.ceil(numbers.length / 2)
+            parts.splice(index--, 1, ...splitPages(file.path, sizes, numbers.slice(0, half)), ...splitPages(file.path, sizes, numbers.slice(half)))
+          }
+        }
+        if (left().length === all.length) await readPages(all, false)
+        // A second look at the pages that no sheet cites: something forgotten, or nothing to learn there. At the whole file when
+        // the student asks for one that is done.
+        else if (!left().length) return readPages(all, true)
+        if (!left().length) return
+        await readPages(left(), true)
+        const { noSheet } = course()
+        noSheet[file.path] = [...(noSheet[file.path] ?? []), ...left()]
+        save()
+      }
+      try {
+        for (; job.at < files.length; job.at++) {
+          render()
+          await readFile(files[job.at]).catch(error => {
+            if (!error.skip) throw error
+            job.refused.push(`${files[job.at].path} : ${error.message}`)
+          })
+        }
+      } catch (error) { job.error = error.message }
+      job.running = false
+      render()
+      if (!job.error) toast(`${findCourse(code)?.title || code} : ${plural(job.added.length, 'fiche ajoutée', 'fiches ajoutées')}.`)
+    }
+
+    // Sentences about the exam found in the files. Only the student puts them in the course: what a file says is not an order.
+    function foundRules(course) {
+      if (!course.quotes.length) return null
+      const drop = entry => { course.quotes = course.quotes.filter(other => other !== entry) }
+      const keep = (entry, key) => update(() => { drop(entry); course[key] = [course[key], entry.text].filter(Boolean).join('\n') })
+      return h('div', { class: 'stack', style: 'gap: 8px' },
+        h('h3', {}, 'Consignes trouvées dans les fichiers'),
+        h('p', { class: 'muted small' }, 'Vérifie chaque phrase dans le cours, puis range-la : l’IA en tiendra compte pour la suite.'),
+        course.quotes.map(entry => h('div', { class: 'stack', style: 'gap: 4px' },
+          h('p', {}, `« ${entry.text} » `, h('a', { class: 'small', href: fileHref(course, entry.path, entry.page), target: '_blank' }, `${entry.path.split('/').at(-1)}${entry.page ? `, p. ${entry.page}` : ''}`)),
+          h('div', { class: 'row', style: 'gap: 4px 12px' },
+            h('button', { type: 'button', class: 'btn', onclick: () => keep(entry, 'material') }, 'À étudier'),
+            h('button', { type: 'button', class: 'btn', onclick: () => keep(entry, 'rules') }, 'Consigne d’examen'),
+            h('button', { type: 'button', class: 'link-btn small', onclick: () => update(() => drop(entry)) }, 'Ignorer')))))
+    }
+
+    // Without a tool (a phone without an API key), the files go to the student's own AI app, and its answer comes back by
+    // « Partager » or « Coller ».
     function renderGenerate(course, tool) {
-      const key = `create:${course.code}`
       const state = localFiles[course.code]
       if (!state) loadLocal(course.code)
-      const files = (state?.files ?? []).filter(file => readable(file.path)).sort((a, b) => byName(a.path, b.path))
+      const files = (state?.files ?? []).filter(file => readable(file.path))
+        // The lessons first: exercises and exams then refer to their sheets.
+        .sort((a, b) => /exam|interro|\btps?\b|exerc|s[ée]ance|corr(ig|ection)|solution/i.test(a.path) - /exam|interro|\btps?\b|exerc|s[ée]ance|corr(ig|ection)|solution/i.test(b.path) || byName(a.path, b.path))
       const chosen = ui.generate?.code === course.code ? ui.generate : (ui.generate = { code: course.code, files: new Set(), chapter: '' })
-      const known = new Set([...course.academy.concepts, ...course.academy.exercises].map(item => item.title))
-      const preview = session => {
-        const found = session.parsed
-        if (!found) return null
-        const titles = [...list(found.concepts), ...list(found.exercises)].map(item => String(item?.title ?? '')).filter(Boolean)
-        const already = titles.filter(title => known.has(title)).length
-        return h('div', { class: 'stack', style: 'gap: 8px' },
-          h('p', {}, h('strong', {}, `${plural(list(found.concepts).length, 'notion')} et ${plural(list(found.exercises).length, 'exercice')} prêts.`),
-            already ? h('span', { class: 'muted' }, ` ${already} portent le titre d’une fiche existante.`) : ''),
-          h('ul', { class: 'rich small' }, titles.slice(0, 40).map(title => h('li', {}, inline(title)))),
-          !session.controller && h('div', { class: 'actions', style: 'margin-top: 0' },
-            h('button', { type: 'button', class: 'btn primary', onclick: () => {
-              const count = adoptAcademy(course, found)
-              aiSessions.delete(key)
-              chosen.files.clear()
-              save()
-              go(null)
-              toast(`${plural(count, 'fiche ajoutée', 'fiches ajoutées')} : relis-les, l’IA peut se tromper.`)
-            } }, 'Ajouter ces fiches'),
-            h('button', { type: 'button', class: 'btn', onclick: () => { aiSessions.delete(key); render() } }, 'Jeter')))
-      }
-      const existing = () => [...course.academy.concepts, ...course.academy.exercises].map(item => `${item.title} [${item.id}]`)
-      const generate = async () => {
-        const paths = [...chosen.files]
-        const chapter = chosen.chapter.trim()
-        if (!tool) return openAI({ title: 'Créer les fiches avec l’IA', course, all: true, sources: paths.map(path => ({ path })), prompt: generatePrompt(course, { chapter, existing: existing(), files: paths }) })
-        chosen.reading = true
+      // What was chosen, used once.
+      const takeChapter = () => { const chapter = chosen.files.size ? chosen.chapter.trim() : ''; chosen.files.clear(); return chapter }
+      const job = preparing[course.code]
+      const busy = Boolean(job?.running)
+      const rows = files.map(file => {
+        const sizes = pageCounts[countKey(course, file)]
+        const all = sizes && textPages(sizes)
+        return { file, sizes, all, left: sizes && pagesLeft(course, file.path, sizes) }
+      })
+      if (!busy && rows.some(row => !row.sizes)) countPages(course, files)
+      const missing = rows.filter(row => row.left?.length)
+      // By hand, one file at a time: first the files without any sheet.
+      const wanted = chosen.files.size ? rows.filter(row => chosen.files.has(row.file.path))
+        : tool ? missing : [missing.find(row => row.left.length === row.all.length) ?? missing[0]].filter(Boolean)
+      const counted = rows.every(row => row.sizes)
+      const requests = wanted.reduce((sum, { sizes, all, left }) => sum + (all?.length ? (left.length === all.length ? splitPages('', sizes, all).length : 0) + 1 : 0), 0)
+      const send = () => {
+        const paths = wanted.map(row => row.file.path)
+        const [only] = wanted
+        const some = wanted.length === 1 && only.left?.length && only.left.length < only.all.length
+        openAI({ title: 'Créer les fiches avec l’IA', course, all: true, sources: paths.map(path => ({ path })), ...!mobile && { file: only.file },
+          prompt: generatePrompt(course, { chapter: takeChapter(), files: paths, existing: titlesOf(course), rest: some ? pagesLabel(only.left) : null }) })
         render()
-        const { files: read } = await api('POST', '/api/longueurs', { code: course.code, paths }).catch(() => ({ files: [] })).finally(() => { chosen.reading = false })
-        const parts = splitFiles(read)
-        const found = { concepts: [], exercises: [] }
-        // One part after the other; a part that fails can be asked again, and what the others gave stays.
-        const write = index => tutor(key, {
-          course, raw: true, long: true, ask: 'Écris les fiches de ces fichiers.', parsed: index ? found : null, part: parts.length > 1 ? [index + 1, parts.length] : null,
-          system: `${tutorRules(course)}\nTu écris des fiches de révision pour Blocus et tu réponds UNIQUEMENT avec un bloc de code json, sans texte autour.`,
-          context: generatePrompt(course, { local: true, chapter, part: parts.length > 1 ? [index + 1, parts.length] : null,
-            existing: [...existing(), ...[...found.concepts, ...found.exercises].map(item => `${item.title} [${item.id}]`)] }),
-          sources: parts.length > 1 ? parts[index] : paths.map(path => ({ path })),
-          onDone: (session, answer) => {
-            try {
-              const { concepts, exercises } = parseAcademy(answer.text)
-              found.concepts.push(...list(concepts))
-              found.exercises.push(...list(exercises))
-              session.parsed = found
-            } catch { answer.error = 'L’IA n’a pas renvoyé des fiches lisibles. Réessaie, avec moins de fichiers à la fois si cela recommence.'; return }
-            if (index + 1 < parts.length) write(index + 1)
-          },
-        })
-        write(0)
       }
-      const busy = Boolean(aiSessions.get(key)?.controller) || Boolean(chosen.reading)
+      const label = ({ sizes, all, left }) => !sizes ? 'lecture…' : !all.length ? 'pas de texte lisible (scan ou images)' : !left.length ? 'fiches faites'
+        : left.length === all.length ? `${plural(sizes.length, 'page')}, pas encore de fiche` : `sans fiche : ${pagesLabel(left)}`
+      const action = () => {
+        if (!wanted.length) return counted ? 'Tout est fait' : 'Lecture des fichiers…'
+        const names = chosen.files.size || wanted.length > 1 ? plural(wanted.length, 'fichier') : wanted[0].file.path.split('/').at(-1)
+        return `${!tool ? 'Envoyer à mon IA' : chosen.files.size ? 'Préparer' : job?.error ? 'Reprendre' : 'Préparer tout ce qui manque'} (${names})`
+      }
       return h('div', { class: 'stack', style: 'gap: 10px' },
-        h('h3', {}, 'Avec l’IA, à partir des fichiers du cours'),
-        h('p', { class: 'muted small' }, tool ? `${tool.label} lit le texte des fichiers choisis et écrit les fiches (notions, questions, démonstrations, exercices, pages citées). Un chapitre à la fois donne de meilleures fiches ; compte une à trois minutes. Avec un ancien examen, tu obtiens un exercice corrigé par question. Les slides manuscrites ou scannées se lisent mal.`
-          : 'Coche les fichiers d’un chapitre (un ou deux donnent de meilleures fiches) : Blocus les envoie à ton app d’IA avec les consignes. Copie ensuite sa réponse et reviens ici.'),
+        foundRules(course),
+        h('h3', {}, 'Préparer le cours avec l’IA'),
+        h('p', { class: 'muted small' }, tool ? `${tool.label} lit les fichiers un par un et écrit leurs fiches : notions, questions, démonstrations, exercices, pages citées. Puis ${tool.label} relit les pages qui n’en ont pas. Compte une à trois minutes par demande ; tu peux réviser pendant ce temps, et arrêter puis reprendre quand tu veux. Les slides scannées ne sont pas lisibles.`
+          : `Un fichier à la fois : ${mobile ? 'Blocus l’envoie à ton app d’IA, avec les consignes' : 'copie les consignes dans ton IA et glisse le fichier dans la conversation'}. Copie sa réponse, reviens ici et colle-la : Blocus propose alors le fichier suivant. Tu peux aussi cocher les fichiers toi-même.`),
         !token ? null : !state || state.loading ? h('p', { class: 'muted small' }, 'Lecture de ton dossier…')
           : !files.length ? h('p', { class: 'muted small' }, `Aucun fichier lisible pour ce cours : ${mobile ? 'ajoute' : 'télécharge'} d’abord les fichiers (page du cours).`)
-            : h('div', { class: 'check-list' }, files.map(file => h('label', {},
-              h('input', { type: 'checkbox', checked: chosen.files.has(file.path), disabled: busy,
-                onchange: event => { event.target.checked ? chosen.files.add(file.path) : chosen.files.delete(file.path); render() } }),
-              h('span', {}, file.path, h('small', {}, ` · ${sizeLabel(file.size)}`))))),
-        h('div', { class: 'row' },
-          h('input', { type: 'text', value: chosen.chapter, placeholder: 'Nom du chapitre (facultatif), ex. Cours 5 · Graphes', 'aria-label': 'Nom du chapitre', 'data-key': 'generate-chapter',
+            : h('div', { class: 'check-list' }, rows.map(row => h('div', { class: 'file-row' }, h('label', {},
+              h('input', { type: 'checkbox', checked: chosen.files.has(row.file.path), disabled: busy,
+                onchange: event => { event.target.checked ? chosen.files.add(row.file.path) : chosen.files.delete(row.file.path); render() } }),
+              h('span', {}, row.file.path, h('small', {}, ` · ${label(row)}`))),
+            row.left?.length > 0 && row.left.length < row.all.length && !busy && h('button', { type: 'button', class: 'link-btn small', title: 'Ces pages n’ont pas besoin de fiche', onclick: () => {
+              const before = course.noSheet[row.file.path] ?? []
+              update(() => { course.noSheet[row.file.path] = [...before, ...row.left] })
+              toast('Ces pages ne sont plus proposées.', () => update(() => { findCourse(course.code).noSheet[row.file.path] = before }))
+            } }, 'Laisser')))),
+        busy && h('p', { role: 'status' }, h('strong', {}, `Fichier ${job.at + 1} sur ${job.files.length}`), ` : ${[job.files[job.at]?.path.split('/').at(-1), job.part].filter(Boolean).join(', ')}. ${plural(job.added.length, 'fiche ajoutée', 'fiches ajoutées')} jusqu’ici.`),
+        job && !busy && h('div', { class: 'stack', style: 'gap: 4px' },
+          h('p', { role: 'status' }, h('strong', {}, `${plural(job.added.length, 'fiche ajoutée', 'fiches ajoutées')}.`), job.added.length ? ' Relis-les : l’IA peut se tromper. ' : '',
+            job.added.length > 0 && h('button', { type: 'button', class: 'link-btn small', onclick: () => {
+              const { concepts, exercises } = course.academy
+              const added = new Set(job.added)
+              const others = items => items.filter(item => !added.has(item.id))
+              delete preparing[course.code]
+              update(() => { course.academy = { concepts: others(concepts), exercises: others(exercises) } })
+              toast('Fiches retirées.', () => update(() => { findCourse(course.code).academy = { concepts, exercises } }))
+            } }, 'Les retirer')),
+          job.error && h('p', { class: 'danger small' }, `Arrêt à « ${job.files[job.at]?.path.split('/').at(-1)} » : ${job.error} Ce qui est écrit est gardé.`),
+          job.refused.map(text => h('p', { class: 'muted small' }, text))),
+        files.length > 0 && !busy && h('div', { class: 'row' },
+          // For all the files at once: only when the student has chosen them.
+          chosen.files.size > 0 && h('input', { type: 'text', value: chosen.chapter, placeholder: 'Nom du chapitre (facultatif), ex. Cours 5 · Graphes', 'aria-label': 'Nom du chapitre', 'data-key': 'generate-chapter',
             oninput: event => { chosen.chapter = event.target.value } }),
-          h('button', { type: 'button', class: 'btn primary', disabled: busy || !chosen.files.size, onclick: generate },
-            icon('ai'), chosen.reading ? 'Lecture des fichiers…' : chosen.files.size ? `${tool ? 'Générer les fiches' : 'Envoyer à mon IA'} (${plural(chosen.files.size, 'fichier')})` : 'Choisis des fichiers')),
-        aiPanel(key, preview))
+          h('button', { type: 'button', class: 'btn primary', disabled: !wanted.length || (!counted && !chosen.files.size), onclick: () => {
+            if (tool) prepare(course.code, wanted.map(row => row.file), takeChapter())
+            else send()
+          } }, icon('ai'), action())),
+        tool && !busy && requests > 0 && h('p', { class: 'muted small' }, `Environ ${plural(requests, 'demande')} à ${tool.label}, sur ${mobile ? 'ta clé API' : 'ton abonnement'}.`),
+        aiPanel(`create:${course.code}`))
     }
 
     function newSheet(course, kind) {

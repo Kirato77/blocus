@@ -96,15 +96,29 @@ Tes données ne sont jamais touchées par une mise à jour.
   - **Suivi** : pour chaque jour passé, les fiches faites sur celles conseillées, et les révisions. Clique sur un jour pour la liste. Ce que tu n'as pas fait est réparti sur les jours suivants, pas entassé sur le lendemain.
 - **Cours** : dates, consignes, liens, notes, tâches et fichiers du cours. Un PDF s'ouvre dans une fenêtre de Blocus ; un Word, un PowerPoint ou un zip, dans le programme habituel de ton PC.
 - **Fiches de révision** (onglet Academy) : l'essentiel, une intuition, l'énoncé exact, un exemple, les pièges et des questions de rappel. Tu as aussi des quiz, des révisions espacées, et des démonstrations et exercices à dévoiler étape par étape.
+  - Tu les écris toi-même, ou ton IA les écrit à partir de tes fichiers : voir [Préparer un cours](#préparer-un-cours).
   - Une fiche peut contenir des images : voir [Images dans les fiches](#images-dans-les-fiches).
 - **Partage** : « Partager mon programme » donne à tes amis tes cours et tes liens, sans tes notes ni ta progression.
+
+### Préparer un cours
+
+Academy → ton cours → « Préparer ce cours » (« Ajouter des fiches » s'il en a déjà). Blocus fait lire tes fichiers à l'IA un par un, les cours avant les exercices et les examens, et range les fiches au fur et à mesure.
+
+- **Rien n'est oublié en silence.** À côté de chaque fichier, Blocus affiche les pages qu'aucune fiche ne cite. L'IA les relit une fois. S'il n'y a rien à y apprendre (plan, bibliographie), elles ne sont plus proposées. « Laisser » les écarte à la main.
+- **Tu peux arrêter et reprendre.** Ce qui est écrit reste, même si ta limite d'usage est atteinte. « Préparer tout ce qui manque » repart de là, un autre jour ou sur un autre appareil.
+- **Consignes trouvées dans les fichiers.** Quand un fichier dit ce qui est à connaître ou ce qui est permis à l'examen, Blocus te montre la phrase et sa page. Tu choisis si elle devient une consigne du cours.
+- Compte une à trois minutes par demande, et une à trois demandes par fichier. Le nombre est affiché avant de commencer.
+- « Les retirer » enlève d'un coup toutes les fiches de la dernière préparation.
+- Un scan ou des notes manuscrites n'ont pas de texte : Blocus te dit quels fichiers il n'a pas pu lire.
+
+Sans IA installée sur ton appareil, c'est le même parcours, un fichier à la fois : tu envoies le fichier à ton app d'IA, tu colles sa réponse, et Blocus propose le suivant.
 
 ### Images dans les fiches
 
 Ouvre une fiche, clique sur « Modifier », place le curseur là où tu veux l'image, puis :
 - clique sur « Ajouter une image » sous le texte ;
 - ou colle une image copiée (Ctrl+V, ⌘V sur Mac), ou glisse un fichier dans le texte ;
-- sur un téléphone, tu peux aussi « Prendre une photo ».
+- sur un téléphone ou une tablette, tu peux aussi « Prendre une photo », ou « Découper dans un PDF du cours » : place le cadre autour du schéma d'une slide. Sur un ordinateur, une capture d'écran collée fait la même chose.
 
 Tape une légende si tu veux, puis « Ajouter ». L'image se range dans le dossier du cours, sous `Images`, sans jamais remplacer un fichier. Elle s'écrit dans le texte sur sa propre ligne, `![légende](Images/exemple.png)` : tu peux la déplacer ou l'effacer comme du texte.
 
@@ -201,7 +215,7 @@ Le PDF d'une série, une fois rempli, se corrige de la même façon, en une fois
 - **Sans rien configurer** : chaque bouton IA prépare la question, avec le texte de la fiche et les fichiers du cours concernés, et l'envoie à ton app Claude, ChatGPT ou autre. Elle répond avec le compte que tu as déjà. La question est aussi copiée, au cas où l'app s'ouvrirait sans elle.
   - Sur Android, choisis ton app une fois : ensuite, un appui suffit, et sur une tablette elle s'ouvre à côté de Blocus.
   - « Nouvelle conversation », sous les boutons, devient « même conversation » quand tu le touches : Blocus copie la question et ramène ton app là où tu l'avais laissée. Il te reste à coller. Aucune app ne permet d'écrire à ta place dans une conversation ouverte.
-  - **Créer des fiches** : Academy → Ajouter des fiches. Coche les fichiers d'un chapitre, envoie, copie la réponse, puis « Coller la réponse ».
+  - **Créer des fiches** : Academy → « Préparer ce cours ». Envoie le fichier proposé, copie la réponse, puis « Coller la réponse » (voir [Préparer un cours](#préparer-un-cours)).
 - **Avec ta propre clé API Claude (facultatif)** : les réponses arrivent dans Blocus, avec le texte de tes slides et les pages citées. Réglages → Intelligence artificielle.
   - **C'est payant, à part de tout abonnement** : un abonnement Claude ou ChatGPT ne paie pas l'API. Elle se facture à l'usage, sur un compte [platform.claude.com](https://platform.claude.com) avec du crédit prépayé. Fin 2026, un million de tokens coûte 2 $ en entrée et 10 $ en sortie avec Sonnet, 4 $ et 20 $ avec Opus ([tarifs](https://platform.claude.com/docs/en/about-claude/pricing)) : quelques centimes par question, davantage pour écrire des fiches. Mets-toi une limite de dépense.
   - La clé est gardée par le trousseau iOS ou l'Android Keystore. Si ce stockage ne marche pas, Blocus refuse la clé au lieu de la ranger ailleurs. Un bouton la supprime.
@@ -353,7 +367,7 @@ Blocus is an offline exam-season planner for students, built as a desktop app fo
 - an exam calendar and a daily study plan;
 - revision sheets with quizzes and spaced review;
 - course files from Moodle and past exams from the document-sharing site of your choice, with your own login;
-- optional AI help through your local Claude Code or Codex;
+- optional AI help through your local Claude Code or Codex, which can also write the sheets of a whole course and tells which pages have none;
 - on a tablet, exercise statements cut out of the course PDFs, without their solutions, to copy into a handwriting app, or a whole series as one PDF with room to write.
 
 The interface is in French. Download the Windows installer, the macOS disk image (Apple Silicon and Intel) or the Linux AppImage from [Releases](https://github.com/Kirato77/blocus/releases/latest). Your data stays in a folder on your computer.
