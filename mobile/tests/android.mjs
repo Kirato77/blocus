@@ -475,6 +475,7 @@ try {
   assert.match(asked[0].body.messages[0].content, /<cours fichier="Chapitre 1\/arbres\.pdf">[\s\S]*\[page 2\][\s\S]*6 sommets/, 'the slides\' text did not go along')
 
   step('past exams, from a site with a login')
+  sites.byEmail = true
   await goTo('#/reglages', 'Anciens examens et documents partagés')
   await page.evaluate(`[...document.querySelectorAll('section')].find(item => item.textContent.startsWith('Anciens examens')).querySelector('.btn').click(); true`)
   await fill('input[placeholder="https://…"]', 'https://partage.example')
@@ -484,8 +485,19 @@ try {
   // The native bar over the site: its button is not in the page.
   // uiautomator lists the bar even while the page covers it: the order of the views tells which one is in front.
   const siteInFront = () => { const views = shell('dumpsys', 'activity', id); return views.indexOf('SitePanel{') > views.indexOf('CapacitorWebView{') }
+  const inSite = script => page.evaluate(`window.capacitorExports.registerPlugin('Natif').evaluate({ script: ${JSON.stringify(script)} }).then(answer => answer?.value ?? null)`)
+  // A page with a login by email is the one to log in on: its link to the school's login is not followed.
   await until(() => siteInFront() && boxOf('Terminé'), 'the login page did not come up')
-  assert.equal(await page.evaluate(`window.capacitorExports.registerPlugin('Natif').evaluate({ script: 'location.pathname' }).then(answer => answer.value)`), '/login/ecole', 'the page shown is not the one to log in on')
+  assert.equal(await inSite('location.pathname'), '/', 'the login by email was skipped')
+  back()
+  await sees('Connecte-toi sur partage.example')
+  // Without one, straight to the school's login.
+  sites.byEmail = false
+  await inSite('location.reload()')
+  await until(async () => await inSite('document.readyState === "complete" && !document.querySelector("input")'), 'the page was not loaded again')
+  await click('Tout télécharger')
+  await until(() => siteInFront() && boxOf('Terminé'), 'the login page did not come up')
+  assert.equal(await inSite('location.pathname'), '/login/ecole', 'the page shown is not the one to log in on')
   await shot('16-connexion')
   back()
   await sees('Connecte-toi sur partage.example')

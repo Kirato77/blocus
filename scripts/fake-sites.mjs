@@ -28,6 +28,8 @@ export async function startSites({ folder, code, port = 0, names = [] }) {
   const slug = code.toLowerCase().replace(/(?=\d)/, '-')
   const requests = []
   let loggedIn = false
+  // `byEmail`: its pages also offer a login by email, beside the link to the school's.
+  const site = { byEmail: false }
   const server = createServer({ key: readFileSync(key), cert: readFileSync(certificate) }, (request, response) => {
     const url = new URL(request.url, `https://${request.headers.host}`)
     const path = url.pathname
@@ -39,7 +41,7 @@ export async function startSites({ folder, code, port = 0, names = [] }) {
       .end(`<!doctype html><html lang="fr"><meta name="viewport" content="width=device-width"><body class="${known ? '' : 'notloggedin'}">${text}`)
     const file = (name, type, content) => response.writeHead(200, { 'content-type': type, 'content-disposition': `attachment; filename="${name}"` }).end(content)
     const move = address => response.writeHead(302, { location: address }).end()
-    const login = '<a href="/login/ecole?next=/">Connecte-toi</a>'
+    const login = `<a href="/login/ecole?next=/">Connecte-toi</a>${site.byEmail ? '<form method="post" action="/login/email"><input type="email" name="email"></form>' : ''}`
     // The sharing site.
     if (path === '/') return html(known ? '<form action="/recherche"><input type="search" name="q"></form><a href="/cours/autre-h100">AUTRE-H100</a>' : login)
     if (path === '/recherche') return known ? html(url.searchParams.get('q') === code ? `<a href="/cours/${slug}2">Autre cours</a><a href="/cours/${slug}">Le cours</a>` : 'Rien') : move('/login/ecole')
@@ -67,7 +69,7 @@ export async function startSites({ folder, code, port = 0, names = [] }) {
     response.writeHead(404).end()
   })
   await new Promise(done => server.listen(port, done))
-  return { port: server.address().port, certificate, requests, login: () => { loggedIn = true }, close: () => { server.close(); server.closeAllConnections() } }
+  return Object.assign(site, { port: server.address().port, certificate, requests, login: () => { loggedIn = true }, close: () => { server.close(); server.closeAllConnections() } })
 }
 
 if (process.argv[1] === import.meta.filename) {

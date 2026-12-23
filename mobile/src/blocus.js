@@ -236,9 +236,10 @@
     return async (action, ...args) => {
       const value = await attempt(action, args)
       if (!value?.login) return value
-      // Straight to the login page, when this one only has a link to it.
+      // Straight to the login page, when this one only has a link to it. With a field for a password or a code by email, it is
+      // one itself: the link would skip a way to log in, maybe the only one that works.
       const { loginLink } = await sites()
-      const page = await evaluate(`document.querySelector('input[type=password]') ? null : [...document.querySelectorAll('a[href]')].find(link => link.protocol === 'https:' && ${loginLink}.test(link.getAttribute('href')))?.href ?? null`)
+      const page = await evaluate(`document.querySelector('input[type=password], input[type=email]') ? null : [...document.querySelectorAll('a[href]')].find(link => link.protocol === 'https:' && ${loginLink}.test(link.getAttribute('href')))?.href ?? null`)
       if (page) await loadSite(page).catch(() => loadSite(href))
       await Natif.showSite({ host })
       if (await evaluate('location.origin') !== origin) await loadSite(href)
