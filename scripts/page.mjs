@@ -35,7 +35,7 @@ export async function device({ planner = null, files = {}, mobile = null, call =
   const window = { token: 'x', addEventListener() {}, ...(mobile && { blocusMobile: mobile }) }
   // The code is read where the page draws it, and nothing else is drawn.
   const page = loadPage(`{ get data() { return data }, get link() { return link }, get state() { return syncState }, save, flush, findCourse, syncOnce, findDevice, pairWith, copyFiles, showCode, seal, unseal, planPrint, takePlanner, boot,
-    replace(planner) { data = normalize(planner) }, prepare, preparing, pagesLeft, splitPages, aiSessions,
+    replace(planner) { data = normalize(planner) }, prepare, preparing, pagesLeft, splitPages, addSheets, countPages, localFiles,
     blind(shown, answer) {
       const real = h
       h = (tag, attributes, ...content) => { if (attributes?.class === 'pair-code') shown(content[0]); return real(tag, attributes, ...content) }

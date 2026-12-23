@@ -1709,7 +1709,7 @@
 
     function loadLocal(code) {
       localFiles[code] = { loading: true }
-      api('GET', `/api/fichiers?code=${encodeURIComponent(code)}`)
+      return api('GET', `/api/fichiers?code=${encodeURIComponent(code)}`)
         .then(files => { localFiles[code] = { files } }, error => { localFiles[code] = { error: error.message } })
         .then(render)
     }
@@ -4254,14 +4254,19 @@ rest && `Ce fichier a déjà des fiches, ou une partie. Lis ${rest} et écris se
       }
       const sheets = readAcademy(found)
       const failed = await unpackPictures(course.code, sheets, found.images)
+      const asked = askedFiles(course)
+      if (asked.length && !localFiles[course.code]?.files) await loadLocal(course.code)
+      const leftBefore = new Map(asked.map(file => [file.path, pagesLeft(course, file.path, pageCounts[countKey(course, file)] ?? []).length]))
+      const before = new Set([...course.academy.concepts, ...course.academy.exercises])
       const count = takeSheets(course, { ...found, ...sheets })
-      if (!count && !list(found.consignes).length) throw new Error('Aucune fiche valable dans ce texte.')
+      if (!count && !list(found.consignes).length && !asked.length) throw new Error('Aucune fiche valable dans ce texte.')
+      settleAsked(course, asked, leftBefore, [...course.academy.concepts, ...course.academy.exercises].filter(item => !before.has(item)))
       drafts.delete(`sheets ${course.code}`)
       save()
       // Without a tool the next file is waiting on this page.
-      Object.assign(ui, { view: 'academy', academyCourse: course.code, academyItem: !aiTool() && list(found.concepts).length && filesLeft(course) ? { kind: 'create' } : null })
+      Object.assign(ui, { view: 'academy', academyCourse: course.code, academyItem: asked.length && filesLeft(course) ? { kind: 'create' } : null })
       render()
-      toast(`${plural(count, 'fiche ajoutée', 'fiches ajoutées')} : relis-les, l’IA peut se tromper.`)
+      toast(count ? `${plural(count, 'fiche ajoutée', 'fiches ajoutées')} : relis-les, l’IA peut se tromper.` : 'Aucune fiche à ajouter pour ces pages.')
       if (failed) notify(pictureNotice(failed))
     }
 
@@ -4335,7 +4340,8 @@ rest && `Ce fichier a déjà des fiches, ou une partie. Lis ${rest} et écris se
         }
       } catch {} finally { counting = false }
     }
-    const textPages = sizes => sizes.flatMap((size, index) => size >= leastText ? [index + 1] : [])
+    // Below this many characters a page is a title or a picture: it is read with the others, but nothing is missing without its sheet.
+    const textPages = (sizes, least = leastText) => sizes.flatMap((size, index) => size >= least ? [index + 1] : [])
     // The pages with text that no sheet cites. An explanation often runs over two slides: the neighbours of a cited page count.
     function pagesLeft(course, path, sizes) {
       const covered = new Set(course.noSheet[path])
@@ -4348,6 +4354,7 @@ rest && `Ce fichier a déjà des fiches, ou une partie. Lis ${rest} et écris se
       }
       return textPages(sizes).filter(page => !covered.has(page))
     }
+    const leavePages = (course, path, sizes) => { course.noSheet[path] = [...(course.noSheet[path] ?? []), ...pagesLeft(course, path, sizes)] }
     // [1, 2, 3, 7] → [{ from: 1, to: 3 }, { from: 7, to: 7 }]
     const rangesOf = pages => pages.reduce((ranges, page) => { if (ranges.at(-1)?.to === page - 1) ranges.at(-1).to = page; else ranges.push({ from: page, to: page }); return ranges }, [])
     const rangeLabel = ranges => `p. ${ranges.map(({ from, to }) => from === to ? from : `${from}–${to}`).join(', ')}`
@@ -4389,6 +4396,24 @@ rest && `Ce fichier a déjà des fiches, ou une partie. Lis ${rest} et écris se
         course.quotes.push({ text: entry.text.trim().slice(0, 1000), path: entry.path, page: Number(entry.page) > 0 ? Math.floor(Number(entry.page)) : null })
       }
       return count
+    }
+
+    // The files given to the student's own AI app: the next answer is about them. Kept over a restart, as Android closes Blocus
+    // when the other app needs the memory.
+    const askedKey = 'blocus-fichiers-demandes'
+    function askedFiles(course) {
+      try { const asked = JSON.parse(localStorage.getItem(askedKey)); return asked?.code === course.code ? asked.files : [] } catch { return [] }
+    }
+    // Each answer goes forward: a file of which it covers no new page has nothing more to give.
+    function settleAsked(course, asked, leftBefore, added) {
+      const cited = new Set(added.flatMap(item => item.sources.map(source => source.path)))
+      // Sheets about other files are not the answer that was waited for.
+      if ([...cited].some(path => !asked.some(file => file.path === path))) return
+      for (const file of asked) {
+        const sizes = pageCounts[countKey(course, file)]
+        if (sizes && pagesLeft(course, file.path, sizes).length === leftBefore.get(file.path)) leavePages(course, file.path, sizes)
+      }
+      localStorage.removeItem(askedKey)
     }
 
     // One per course: { files, at, part, added (ids), refused, error, running }.
@@ -4438,14 +4463,14 @@ rest && `Ce fichier a déjà des fiches, ou une partie. Lis ${rest} et écris se
             parts.splice(index--, 1, ...splitPages(file.path, sizes, numbers.slice(0, half)), ...splitPages(file.path, sizes, numbers.slice(half)))
           }
         }
-        if (left().length === all.length) await readPages(all, false)
+        const filled = textPages(sizes, 1)
+        if (left().length === all.length) await readPages(filled, false)
         // A second look at the pages that no sheet cites: something forgotten, or nothing to learn there. At the whole file when
         // the student asks for one that is done.
-        else if (!left().length) return readPages(all, true)
+        else if (!left().length) return readPages(filled, true)
         if (!left().length) return
         await readPages(left(), true)
-        const { noSheet } = course()
-        noSheet[file.path] = [...(noSheet[file.path] ?? []), ...left()]
+        leavePages(course(), file.path, sizes)
         save()
       }
       try {
@@ -4502,17 +4527,23 @@ rest && `Ce fichier a déjà des fiches, ou une partie. Lis ${rest} et écris se
       const wanted = chosen.files.size ? rows.filter(row => chosen.files.has(row.file.path))
         : tool ? missing : [missing.find(row => row.left.length === row.all.length) ?? missing[0]].filter(Boolean)
       const counted = rows.every(row => row.sizes)
-      const requests = wanted.reduce((sum, { sizes, all, left }) => sum + (all?.length ? (left.length === all.length ? splitPages('', sizes, all).length : 0) + 1 : 0), 0)
+      const requests = wanted.reduce((sum, { sizes, all, left }) => sum + (all?.length ? (left.length === all.length ? splitPages('', sizes, textPages(sizes, 1)).length : 0) + 1 : 0), 0)
       const send = () => {
         const paths = wanted.map(row => row.file.path)
+        localStorage.setItem(askedKey, JSON.stringify({ code: course.code, files: wanted.map(({ file: { path, size } }) => ({ path, size })) }))
         const [only] = wanted
         const some = wanted.length === 1 && only.left?.length && only.left.length < only.all.length
         openAI({ title: 'Créer les fiches avec l’IA', course, all: true, sources: paths.map(path => ({ path })), ...!mobile && { file: only.file },
           prompt: generatePrompt(course, { chapter: takeChapter(), files: paths, existing: titlesOf(course), rest: some ? pagesLabel(only.left) : null }) })
         render()
       }
-      const label = ({ sizes, all, left }) => !sizes ? 'lecture…' : !all.length ? 'pas de texte lisible (scan ou images)' : !left.length ? 'fiches faites'
-        : left.length === all.length ? `${plural(sizes.length, 'page')}, pas encore de fiche` : `sans fiche : ${pagesLabel(left)}`
+      const label = ({ file, sizes, all, left }) => {
+        if (!sizes) return 'lecture…'
+        if (!all.length) return 'pas de texte lisible (scan ou images)'
+        if (left.length === all.length) return `${plural(sizes.length, 'page')}, pas encore de fiche`
+        const aside = new Set(course.noSheet[file.path])
+        return [left.length ? `sans fiche : ${pagesLabel(left)}` : aside.size < all.length && 'fiches faites', aside.size && `écarté : ${pagesLabel([...aside].sort((a, b) => a - b))}`].filter(Boolean).join(' · ')
+      }
       const action = () => {
         if (!wanted.length) return counted ? 'Tout est fait' : 'Lecture des fichiers…'
         const names = chosen.files.size || wanted.length > 1 ? plural(wanted.length, 'fichier') : wanted[0].file.path.split('/').at(-1)
@@ -4529,9 +4560,9 @@ rest && `Ce fichier a déjà des fiches, ou une partie. Lis ${rest} et écris se
               h('input', { type: 'checkbox', checked: chosen.files.has(row.file.path), disabled: busy,
                 onchange: event => { event.target.checked ? chosen.files.add(row.file.path) : chosen.files.delete(row.file.path); render() } }),
               h('span', {}, row.file.path, h('small', {}, ` · ${label(row)}`))),
-            row.left?.length > 0 && row.left.length < row.all.length && !busy && h('button', { type: 'button', class: 'link-btn small', title: 'Ces pages n’ont pas besoin de fiche', onclick: () => {
+            row.left?.length > 0 && !busy && h('button', { type: 'button', class: 'link-btn small', title: 'Ces pages n’ont pas besoin de fiche', onclick: () => {
               const before = course.noSheet[row.file.path] ?? []
-              update(() => { course.noSheet[row.file.path] = [...before, ...row.left] })
+              update(() => leavePages(course, row.file.path, row.sizes))
               toast('Ces pages ne sont plus proposées.', () => update(() => { findCourse(course.code).noSheet[row.file.path] = before }))
             } }, 'Laisser')))),
         busy && h('p', { role: 'status' }, h('strong', {}, `Fichier ${job.at + 1} sur ${job.files.length}`), ` : ${[job.files[job.at]?.path.split('/').at(-1), job.part].filter(Boolean).join(', ')}. ${plural(job.added.length, 'fiche ajoutée', 'fiches ajoutées')} jusqu’ici.`),
@@ -4551,9 +4582,12 @@ rest && `Ce fichier a déjà des fiches, ou une partie. Lis ${rest} et écris se
           // For all the files at once: only when the student has chosen them.
           chosen.files.size > 0 && h('input', { type: 'text', value: chosen.chapter, placeholder: 'Nom du chapitre (facultatif), ex. Cours 5 · Graphes', 'aria-label': 'Nom du chapitre', 'data-key': 'generate-chapter',
             oninput: event => { chosen.chapter = event.target.value } }),
-          h('button', { type: 'button', class: 'btn primary', disabled: !wanted.length || (!counted && !chosen.files.size), onclick: () => {
-            if (tool) prepare(course.code, wanted.map(row => row.file), takeChapter())
-            else send()
+          h('button', { type: 'button', class: 'btn primary', disabled: !wanted.length || (!counted && !chosen.files.size), onclick: async () => {
+            if (!tool) return send()
+            if (requests > 15 && await modal([h('h2', {}, `Environ ${requests} demandes à ${tool.label}`),
+              h('p', {}, `C’est long, et cela compte sur ${mobile ? 'ta clé API' : 'la limite de ton abonnement'}. Tu peux cocher seulement les fichiers utiles, ou arrêter en cours de route : ce qui est écrit reste.`),
+              dialogButtons('Annuler', 'Tout préparer')]) !== 'ok') return
+            prepare(course.code, wanted.map(row => row.file), takeChapter())
           } }, icon('ai'), action())),
         tool && !busy && requests > 0 && h('p', { class: 'muted small' }, `Environ ${plural(requests, 'demande')} à ${tool.label}, sur ${mobile ? 'ta clé API' : 'ton abonnement'}.`),
         aiPanel(`create:${course.code}`))

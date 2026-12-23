@@ -387,6 +387,16 @@ try {
   await page.evaluate(`mobile.copyText('Voici :\\n\`\`\`json\\n{"concepts": [{"title": "Forêt collée", "summary": "Sans cycle."}], "exercises": []}\\n\`\`\`')`)
   await click('Coller la réponse')
   await until(() => page.evaluate(`data.courses[0].academy.concepts.some(item => item.title === 'Forêt collée')`), 'the pasted sheets were not added')
+  // They cite no page of the file that was sent: it is set aside, and an answer without any sheet moves on just the same.
+  await sees('écarté : p.')
+  await click('Envoyer à mon IA (')
+  await sees('Joindre les fichiers du cours')
+  const next = await page.evaluate(`JSON.parse(localStorage.getItem('blocus-fichiers-demandes')).files[0].path`)
+  assert.notEqual(next, 'Chapitre 1/arbres.pdf', 'the same file is proposed again')
+  await page.evaluate('document.querySelector("dialog").close(); true')
+  await page.evaluate(`mobile.copyText('{"concepts": [], "exercises": []}')`)
+  await click('Coller la réponse')
+  await until(() => page.evaluate(`Boolean(data.courses[0].noSheet[${JSON.stringify(next)}]?.length)`), 'an empty answer was refused')
   await goTo('#/academy/ESSAI1/notion/arbre', 'Expliquer avec l’IA')
 
   step('a diagram cut out of the slides')

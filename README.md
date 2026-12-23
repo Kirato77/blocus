@@ -104,7 +104,7 @@ Tes données ne sont jamais touchées par une mise à jour.
 
 Academy → ton cours → « Préparer ce cours » (« Ajouter des fiches » s'il en a déjà). Blocus fait lire tes fichiers à l'IA un par un, les cours avant les exercices et les examens, et range les fiches au fur et à mesure.
 
-- **Rien n'est oublié en silence.** À côté de chaque fichier, Blocus affiche les pages qu'aucune fiche ne cite. L'IA les relit une fois. S'il n'y a rien à y apprendre (plan, bibliographie), elles ne sont plus proposées. « Laisser » les écarte à la main.
+- **Rien n'est oublié en silence.** À côté de chaque fichier, Blocus affiche les pages qu'aucune fiche ne cite. L'IA les relit une fois. S'il n'y a rien à y apprendre (plan, bibliographie), elles sont écartées, et la liste te dit lesquelles. « Laisser » les écarte à la main.
 - **Tu peux arrêter et reprendre.** Ce qui est écrit reste, même si ta limite d'usage est atteinte. « Préparer tout ce qui manque » repart de là, un autre jour ou sur un autre appareil.
 - **Consignes trouvées dans les fichiers.** Quand un fichier dit ce qui est à connaître ou ce qui est permis à l'examen, Blocus te montre la phrase et sa page. Tu choisis si elle devient une consigne du cours.
 - Compte une à trois minutes par demande, et une à trois demandes par fichier. Le nombre est affiché avant de commencer.

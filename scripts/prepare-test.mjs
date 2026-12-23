@@ -26,7 +26,7 @@ const left = path => plain(page.pagesLeft(course(), path, sizes[`UN/${path}`]))
 // One file: the pages forgotten are read again, and only once more. A page beside a cited one is covered.
 reply = (path, pages, { rest }) => rest ? sheets(path, []) : sheets(path, [2], { consignes: [{ text: 'Les preuves sont à connaître.', path, page: 2 }, { text: 'Page qui n’existe pas.', path: `Dossier/${path}`, page: 99 }] })
 let job = await run(['cours1.pdf'])
-assert.deepEqual(asked.map(({ pages, rest }) => [pages, rest]), [[[2, 3, 4, 5, 6, 7, 8], false], [[4, 5, 6, 7, 8], true]])
+assert.deepEqual(asked.map(({ pages, rest }) => [pages, rest]), [[[1, 2, 3, 4, 5, 6, 7, 8], false], [[4, 5, 6, 7, 8], true]], 'a short page (a single theorem) must be read too')
 assert.match(asked[1].prompt, /Lis p\. 4–8 et/)
 assert.deepEqual([job.added.length, job.error, left('cours1.pdf')], [1, '', []])
 assert.deepEqual(plain(course().quotes), [{ text: 'Les preuves sont à connaître.', path: 'cours1.pdf', page: 2 }, { text: 'Page qui n’existe pas.', path: 'Dossier/cours1.pdf', page: 99 }])
@@ -61,15 +61,37 @@ asked.length = 0
 await second.page.prepare('UN', list.filter(({ path }) => ['cours1.pdf', 'long.pdf'].includes(path)), '')
 const stopped = second.page.preparing.UN
 assert.match(stopped.error, /limite/)
-assert.deepEqual([other().academy.concepts.length, stopped.at], [7, 1], 'what was written before the stop is lost')
+assert.deepEqual([other().academy.concepts.length, stopped.at], [8, 1], 'what was written before the stop is lost')
 await second.page.prepare('UN', list.filter(({ path }) => path === 'long.pdf'), '')
 assert.equal(plain(second.page.pagesLeft(other(), 'long.pdf', sizes['UN/long.pdf'])).length, 0)
-assert.equal(new Set(other().academy.concepts.map(({ title }) => title)).size, 16)
+assert.equal(new Set(other().academy.concepts.map(({ title }) => title)).size, 17)
 // Asked for again by the student, a file that is done is read once, to complete it.
 reply = path => sheets(path, [])
 asked.length = 0
 await second.page.prepare('UN', [list[0]], '')
 assert.deepEqual(asked.map(({ rest }) => rest), [true])
+
+// Without a tool, one file at a time by the student's own AI app: each answer pasted goes forward, even an empty one.
+{
+  const storage = new Map()
+  const phone = await device({ planner: start(), sizes, storage, files: { 'UN/cours1.pdf': 'a', 'UN/cours2.pdf': 'b' } })
+  const mine = () => phone.page.findCourse('UN')
+  const paste = (concepts, more) => phone.page.addSheets(mine(), JSON.stringify({ concepts, exercises: [], ...more }))
+  const give = path => storage.set('blocus-fichiers-demandes', JSON.stringify({ code: 'UN', files: [{ path, size: 1 }] }))
+  const missing = path => plain(phone.page.pagesLeft(mine(), path, sizes[`UN/${path}`]))
+  await phone.page.countPages(mine(), list.slice(0, 2))
+  await assert.rejects(paste([]), /Aucune fiche/)
+  give('cours1.pdf')
+  await paste([{ id: 'a', title: 'A', sources: [{ path: 'cours1.pdf', page: 3 }] }])
+  assert.deepEqual(missing('cours1.pdf'), [5, 6, 7, 8])
+  give('cours1.pdf')
+  // Sheets of another file are not the answer that was waited for.
+  await paste([{ id: 'b', title: 'B', sources: [{ path: 'cours2.pdf', page: 1 }] }])
+  assert.deepEqual(missing('cours1.pdf'), [5, 6, 7, 8])
+  await paste([])
+  assert.deepEqual(missing('cours1.pdf'), [], 'the same pages are asked for ever')
+  assert.equal(storage.has('blocus-fichiers-demandes'), false)
+}
 
 // Pages in parts: every page once, in order, none over the limit, at most 40 ranges at once.
 const scattered = Array.from({ length: 100 }, (_, index) => 2 * index + 1)

@@ -23,9 +23,10 @@ for part in 1 2 3 4 5; do
       rm "$wanted"
     done
     if [ -e "$essai/code" ]; then
-      node "$here/computer.mjs" "$(cat "$essai/code")" 'Du téléphone' &
-      computer=$!
+      code="$(cat "$essai/code")"
       rm "$essai/code"
+      node "$here/computer.mjs" "$code" 'Du téléphone' &
+      computer=$!
     fi
     [ -e "$essai/$part.fini" ] && break
     sleep 0.5
