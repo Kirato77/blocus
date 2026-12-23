@@ -157,6 +157,8 @@
     }
     /* A tablet held upright: the courses still fit beside the open one. */
     @media (min-width: 721px) and (max-width: 860px) {
+      /* Two lines at all times, not only while « Enregistré » shows. */
+      .brand { flex-basis: 100%; }
       .courses:not(:has(.academy-nav)) { grid-template-columns: 220px minmax(0, 1fr); }
       .courses:not(:has(.academy-nav)) .course-list { position: sticky; }
       .task { flex-wrap: nowrap; }

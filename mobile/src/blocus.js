@@ -752,7 +752,7 @@
   const lookForUpdate = async () => {
     if (Date.now() - looked < 12 * 3600e3) return
     looked = Date.now()
-    const release = await network('https://api.github.com/repos/Kirato77/blocus/releases/latest').then(response => response.ok ? response.json() : null, () => null)
+    const release = await network('https://api.github.com/repos/Kirato77/blocus/releases/latest', { cache: 'no-store' }).then(response => response.ok ? response.json() : null, () => null)
     if (!release) { looked = 0; return }
     const { version } = await App.getInfo()
     const next = release.tag_name.replace(/^v/, '')

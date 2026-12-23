@@ -274,7 +274,8 @@ try {
   await goTo('#/cours/ESSAI1', 'Tout télécharger')
   await click('Tout télécharger')
   // The native bar over the site: its button is not in the page.
-  const bar = () => shell('uiautomator dump /sdcard/ecran.xml > /dev/null; cat /sdcard/ecran.xml').match(/text="Terminé"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/i)?.slice(1).map(Number)
+  // Removed first: a failed reading would leave the previous one.
+  const bar = () => shell('rm -f /sdcard/ecran.xml; uiautomator dump /sdcard/ecran.xml > /dev/null 2>&1; cat /sdcard/ecran.xml 2> /dev/null || true').match(/text="Terminé"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/i)?.slice(1).map(Number)
   await until(bar, 'the login page did not come up')
   await shot('16-connexion')
   back()
