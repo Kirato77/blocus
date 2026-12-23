@@ -485,6 +485,7 @@ try {
   // The native bar over the site: its button is not in the page.
   // uiautomator lists the bar even while the page covers it: the order of the views tells which one is in front.
   const siteInFront = () => { const views = shell('dumpsys', 'activity', id); return views.indexOf('SitePanel{') > views.indexOf('CapacitorWebView{') }
+  // Only a text comes back.
   const inSite = script => page.evaluate(`window.capacitorExports.registerPlugin('Natif').evaluate({ script: ${JSON.stringify(script)} }).then(answer => answer?.value ?? null)`)
   // A page with a login by email is the one to log in on: its link to the school's login is not followed.
   await until(() => siteInFront() && boxOf('Terminé'), 'the login page did not come up')
@@ -494,7 +495,7 @@ try {
   // Without one, straight to the school's login.
   sites.byEmail = false
   await inSite('location.reload()')
-  await until(async () => await inSite('document.readyState === "complete" && !document.querySelector("input")'), 'the page was not loaded again')
+  await until(async () => await inSite('document.readyState === "complete" && !document.querySelector("input") ? "ready" : ""'), 'the page was not loaded again')
   await click('Tout télécharger')
   await until(() => siteInFront() && boxOf('Terminé'), 'the login page did not come up')
   assert.equal(await inSite('location.pathname'), '/login/ecole', 'the page shown is not the one to log in on')
