@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { device, plain } from './page.mjs'
 
 const files = ['cours1.pdf', 'cours2.pdf', 'scan.pdf', 'long.pdf']
-const sizes = { 'UN/cours1.pdf': [20, 500, 500, 500, 500, 500, 500, 500], 'UN/cours2.pdf': [500, 500], 'UN/scan.pdf': [0, 3], 'UN/long.pdf': Array(9).fill(30_000) }
+const sizes = { 'UN/cours1.pdf': [20, 500, 500, 500, 500, 500, 500, 500], 'UN/cours2.pdf': [500, 500], 'UN/scan.pdf': [0, 3], 'UN/bref.pdf': [53, 3, 53], 'UN/long.pdf': Array(9).fill(30_000) }
 const list = files.map(path => ({ path, size: 1 }))
 const pagesOf = sources => sources.flatMap(({ from, to }) => Array.from({ length: to - from + 1 }, (_, index) => from + index))
 const answer = text => new Response(`${JSON.stringify({ text })}\n`)
@@ -34,6 +34,12 @@ assert.equal(course().rules, '', 'a sentence of a file became an instruction by 
 assert.match(course().academy.concepts[0].summary, /code/, 'a sheet with a code block was not read')
 await page.flush()
 assert.equal(disk.planner.courses[0].academy.concepts.length, 1, 'the sheets were not saved')
+
+// Short pages only: a file like any other, not a scan.
+reply = () => null
+asked.length = 0
+await page.prepare('UN', [{ path: 'bref.pdf', size: 1 }], '')
+assert.deepEqual([asked.map(({ pages }) => pages), plain(page.preparing.UN.refused)], [[[1, 2, 3]], []])
 
 // A long file is cut in parts. An answer that is no sheets (cut short) is asked again, by halves.
 let broken = 1

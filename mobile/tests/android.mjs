@@ -383,6 +383,9 @@ try {
   assert.deepEqual(await page.evaluate(`(() => { const [course] = data.courses; return [Object.keys(course.academyState).sort().join(), course.errors.length, course.academy.concepts.length] })()`), ['arbre,ex,tp', 1, 2], 'the merge lost something')
 
   step('sheets from the course files, by the AI app')
+  await goTo('#/cours/ESSAI1', 'Ajouter un fichier')
+  await give('.section-head input[type=file]', 'resume.txt', Buffer.from('Un arbre est un graphe connexe sans cycle. '.repeat(4)))
+  await until(() => files().includes('resume.txt'), 'the text file was not added')
   await goTo('#/academy/ESSAI1/ajouter', 'Préparer le cours avec l’IA')
   await until(() => page.evaluate(`(() => { const box = [...document.querySelectorAll('.check-list label')].find(item => item.textContent.includes('arbres.pdf'))?.querySelector('input'); box?.click(); return Boolean(box) })()`), 'the course file is not in the list')
   await click('Envoyer à mon IA (1 fichier)')
@@ -392,12 +395,11 @@ try {
   await page.evaluate(`mobile.copyText('Voici :\\n\`\`\`json\\n{"concepts": [{"title": "Forêt collée", "summary": "Sans cycle."}], "exercises": []}\\n\`\`\`')`)
   await click('Coller la réponse')
   await until(() => page.evaluate(`data.courses[0].academy.concepts.some(item => item.title === 'Forêt collée')`), 'the pasted sheets were not added')
-  // They cite no page of the file that was sent: it is set aside, and an answer without any sheet moves on just the same.
-  await sees('écarté : p.')
-  await click('Envoyer à mon IA (')
+  // The next file waits on the same page, and an answer without any sheet moves on just the same.
+  await click('Envoyer à mon IA (resume.txt)')
   await sees('Joindre les fichiers du cours')
   const next = await page.evaluate(`JSON.parse(localStorage.getItem('blocus-fichiers-demandes')).files[0].path`)
-  assert.notEqual(next, 'Chapitre 1/arbres.pdf', 'the same file is proposed again')
+  assert.match(next, /resume\.txt$/)
   await page.evaluate('document.querySelector("dialog").close(); true')
   await page.evaluate(`mobile.copyText('{"concepts": [], "exercises": []}')`)
   await click('Coller la réponse')

@@ -4341,7 +4341,8 @@ rest && `Ce fichier a déjà des fiches, ou une partie. Lis ${rest} et écris se
       } catch {} finally { counting = false }
     }
     // Below this many characters a page is a title or a picture: it is read with the others, but nothing is missing without its sheet.
-    const textPages = (sizes, least = leastText) => sizes.flatMap((size, index) => size >= least ? [index + 1] : [])
+    // A file of short pages only is no scan: half of it is enough there.
+    const textPages = (sizes, least = sizes.some(size => size >= leastText) ? leastText : leastText / 2) => sizes.flatMap((size, index) => size >= least ? [index + 1] : [])
     // The pages with text that no sheet cites. An explanation often runs over two slides: the neighbours of a cited page count.
     function pagesLeft(course, path, sizes) {
       const covered = new Set(course.noSheet[path])
@@ -4354,7 +4355,10 @@ rest && `Ce fichier a déjà des fiches, ou une partie. Lis ${rest} et écris se
       }
       return textPages(sizes).filter(page => !covered.has(page))
     }
-    const leavePages = (course, path, sizes) => { course.noSheet[path] = [...(course.noSheet[path] ?? []), ...pagesLeft(course, path, sizes)] }
+    function leavePages(course, path, sizes) {
+      const left = pagesLeft(course, path, sizes)
+      if (left.length) course.noSheet[path] = [...(course.noSheet[path] ?? []), ...left]
+    }
     // [1, 2, 3, 7] → [{ from: 1, to: 3 }, { from: 7, to: 7 }]
     const rangesOf = pages => pages.reduce((ranges, page) => { if (ranges.at(-1)?.to === page - 1) ranges.at(-1).to = page; else ranges.push({ from: page, to: page }); return ranges }, [])
     const rangeLabel = ranges => `p. ${ranges.map(({ from, to }) => from === to ? from : `${from}–${to}`).join(', ')}`
