@@ -95,6 +95,8 @@ try {
   // Whatever a file holds, every page still opens: wrong types, impossible dates, a dangerous address.
   const damaged = await evaluate(`(() => {
     const kept = data
+    // Chromium ignores every change of address for a while after 200 in 10 seconds: these pages do not count as visits.
+    history.pushState = history.replaceState = () => {}
     const bad = [null, 0, 'x', true, [], {}, [null], '2026-02-31', '0002-01-01', '2999-01-01']
     const state = { status: 'compris', interval: 2, next: '2030-01-01', seen: '2030-01-01', first: '2030-01-01', reviews: ['2030-01-01'] }
     const problems = []
@@ -119,6 +121,8 @@ try {
     render()
     if (document.querySelector('[href^="javascript"]')) problems.push('a link runs code')
     data = kept
+    delete history.pushState
+    delete history.replaceState
     Object.assign(ui, { view: 'courses', course: data.courses[0].code, academyItem: null })
     render()
     return problems
@@ -147,7 +151,8 @@ try {
   const sheet = { id: 'schema', title: 'Fiche illustrée', summary: 'Texte.\n\n![Légende `X[1]`](.schemas/a.svg)\n\n![Absente](b.png)\n\n![Dehors](../TEST102/.schemas/../../a.svg)' }
   await evaluate(`Object.assign(data.courses[0], { code: 'TEST102', academy: normalizeAcademy({ concepts: [${JSON.stringify(sheet)}] }) }); location.hash = '#/academy/TEST102/notion/schema'; true`)
   const figures = await until(() => evaluate(`(() => { const all = [...document.querySelectorAll('figure')].map(item => [item.querySelector('img')?.naturalWidth ?? null, item.innerText.trim()]); return all.length && all.every(([width]) => width !== 0) && all })()`), 10)
-  assert.deepEqual(figures, [[40, 'Légende X[1]'], [null, 'Absente'], [null, 'Dehors']])
+  assert.deepEqual(figures, [[40, 'Légende X[1]'], [null, 'Absente'], [null, 'Dehors']],
+    figures ? undefined : `the sheet is not shown: ${await evaluate(`JSON.stringify([location.hash, ui.view, data.courses.map(course => course.code), document.hidden, document.querySelector('dialog')?.innerText, document.querySelector('#view').innerText.slice(0, 300)])`)}`)
 
   // A picture added from the sheet's form: the file lands in the course's folder, the text gets a paragraph of its own at
   // the cursor, and it is still there after a reload. A second one with the same name replaces nothing.

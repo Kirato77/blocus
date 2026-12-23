@@ -46,7 +46,7 @@ async function courseText(sources, { read, openPdf }) {
     const isPdf = /\.pdf$/i.test(path)
     const content = isPdf || textFile.test(path) ? await read(path) : null
     let text = ''
-    if (content) text = isPdf ? await openPdf(content).then(pdf => pdfText(pdf, pages)).catch(() => '') : new TextDecoder().decode(content)
+    if (content) text = isPdf ? await openPdf(content).then(pdf => pdfText(pdf, pages)).catch(error => { console.error(path, error.message); return '' }) : new TextDecoder().decode(content)
     text = text.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim()
     // A few stray characters per page is what a scanned or handwritten deck gives.
     if (text.replace(/\[page \d+\]/g, '').replace(/\s/g, '').length < 40) { empty.push(path); continue }
