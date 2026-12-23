@@ -378,7 +378,7 @@ try {
 
   step('sheets from the course files, by the AI app')
   await goTo('#/academy/ESSAI1/ajouter', 'Coche les fichiers')
-  await page.evaluate(`[...document.querySelectorAll('.check-list label')].find(item => item.textContent.includes('arbres.pdf')).querySelector('input').click(); true`)
+  await until(() => page.evaluate(`(() => { const box = [...document.querySelectorAll('.check-list label')].find(item => item.textContent.includes('arbres.pdf'))?.querySelector('input'); box?.click(); return Boolean(box) })()`), 'the course file is not in the list')
   await click('Envoyer à mon IA (1 fichier)')
   await sees('Joindre les fichiers du cours')
   assert.match(await page.evaluate('document.querySelector("dialog textarea").value'), /Fichiers joints[^\n]*Chapitre 1\/arbres\.pdf/)

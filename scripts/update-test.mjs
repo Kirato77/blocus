@@ -140,7 +140,8 @@ try {
   await app.quit()
   const saved = JSON.parse(readFileSync(join(folder, 'blocus.json'), 'utf8'))
   assert.equal(saved.settings.title, 'Avant la mise à jour', 'an edit made just before the update was lost')
-  assert.deepEqual(saved.courses, planner.courses, 'the planner changed')
+  // A version can add fields of its own: what was there is what must not change.
+  assert.deepEqual(saved.courses.map((course, index) => Object.fromEntries(Object.keys(planner.courses[index]).map(key => [key, course[key]]))), planner.courses, 'the planner changed')
   const data = contents()
 
   // Windows installs in the background once the app is gone: wait for the installer to come and go.
