@@ -515,6 +515,13 @@
       await Filesystem.rename({ from: source, to: target, directory: PRIVATE, toDirectory: PRIVATE })
       return { ok: true }
     }),
+    'POST /api/longueurs': async ({ body }) => {
+      const { code, paths } = JSON.parse(body)
+      const { pageSizes } = await sharedText()
+      const files = []
+      for (const path of paths) files.push({ path, sizes: await pageSizes(path, extractsOf(code)) })
+      return { files }
+    },
     'POST /api/chercher': ({ body }) => onSites(async () => {
       const { code } = JSON.parse(body)
       const { course, settings } = await courseOf(code)
@@ -852,9 +859,49 @@
   }
   const shareFile = async (name, blob) => share({ files: [(await Filesystem.getUri({ path: await outgoing(name, blob), directory: 'CACHE' })).uri] })
   const png = canvas => new Promise((done, fail) => canvas.toBlob(blob => blob ? done(blob) : fail(new Error('image trop grande')), 'image/png'))
-  // On this device only: the same planner can be on a tablet that has another app.
-  const appKey = 'blocus-app-de-notes'
-  const notesApp = () => { try { return JSON.parse(localStorage.getItem(appKey)) } catch { return null } }
+  // On this device only: the same planner can be on a tablet that has other apps.
+  const kept = key => { try { return JSON.parse(localStorage.getItem(key)) } catch { return null } }
+  const keep = (key, value) => localStorage.setItem(key, JSON.stringify(value))
+  const [notesKey, aiKey, followKey, besideKey] = ['blocus-app-de-notes', 'blocus-app-ia', 'blocus-ia-suite', 'blocus-cote-a-cote']
+  const beside = () => kept(besideKey) !== false
+  const appsFor = type => ios ? null : async () => (await Natif.apps({ type })).apps
+
+  // The statement, then the handwritten pages, in one PDF: whatever the copy was made with, the AI gets one file it can read.
+  const mostPages = 40
+  async function bundle(statement, files) {
+    // -1: no white page after a short one.
+    const sheet = (await pen()).startWorksheet({ ruling: 'blanc', extra: -1 })
+    // About 500 points wide on the paper, whatever the picture's size.
+    const put = async (canvas, title) => { await sheet.add(canvas, canvas.width / 500, title); canvas.width = 0 }
+    if (statement) await put(statement, 'Énoncé')
+    let [count, dropped] = [0, 0]
+    const page = async canvas => put(canvas, `Ma copie, page ${++count}`)
+    for (const file of files) {
+      if (/^image\//.test(file.type)) {
+        const picture = await createImageBitmap(file)
+        const scale = Math.min(1, 2200 / Math.max(picture.width, picture.height))
+        const canvas = element('canvas', { width: Math.round(picture.width * scale), height: Math.round(picture.height * scale) })
+        canvas.getContext('2d').drawImage(picture, 0, 0, canvas.width, canvas.height)
+        picture.close()
+        count < mostPages ? await page(canvas) : dropped++
+        continue
+      }
+      const pdf = await openPdf(new Uint8Array(await file.arrayBuffer()))
+      try {
+        for (let number = 1; number <= pdf.numPages; number++) {
+          if (count >= mostPages) { dropped += pdf.numPages - number + 1; break }
+          const source = await pdf.getPage(number)
+          const size = source.getViewport({ scale: 1 })
+          const viewport = source.getViewport({ scale: 1900 / Math.max(size.width, size.height) })
+          const canvas = element('canvas', { width: viewport.width, height: viewport.height })
+          await source.render({ canvas, viewport }).promise
+          source.cleanup()
+          await page(canvas)
+        }
+      } finally { pdf.loadingTask.destroy() }
+    }
+    return { blob: sheet.finish(), dropped }
+  }
 
   document.addEventListener('click', event => {
     const link = event.target.closest?.('a[href]')
@@ -877,27 +924,57 @@
     get keyProblem() { return keyProblem },
     // A file made by the page (export, calendar) goes out through the system's share sheet.
     save: (name, type, content) => shareFile(name, new Blob([content], { type })),
-    // The question, and the course's files it is about, to the AI app the student already has.
-    async send(prompt, code, paths) {
+    // The question, the course's files it is about and one made by the page, to the AI app the student chose, else to the share sheet.
+    async send(text, { code, paths, file, app }) {
       const files = []
       for (const relative of paths) {
         const path = `${courseFolder(code)}/${readPath(relative)}`
-        if (await info(path)) files.push(uriOf(path))
+        if (await info(path)) files.push({ uri: uriOf(path), inside: `files/${path}` })
       }
-      await share({ text: prompt, dialogTitle: 'Envoyer à ton IA', ...(files.length && { files }) })
+      if (file) {
+        const path = await outgoing(file.name, file.blob)
+        files.push({ uri: (await Filesystem.getUri({ path, directory: 'CACHE' })).uri, inside: `cache/${path}` })
+      }
+      if (app?.id) return Natif.send({ id: app.id, text, files: files.map(item => item.inside), beside: beside() })
+      await share({ text, dialogTitle: 'Envoyer à ton IA', ...(files.length && { files: files.map(item => item.uri) }) })
+    },
+    copyText: text => Natif.copyText({ text }),
+    pasteText: async () => (await Natif.pasteText()).text,
+    get beside() { return beside() },
+    set beside(value) { keep(besideKey, value) },
+    ai: {
+      apps: appsFor('text/plain'),
+      get app() { return kept(aiKey) },
+      set app(value) { keep(aiKey, value) },
+      // In the conversation that is open: Blocus copies the question, the student pastes it.
+      get follow() { return kept(followKey) === true },
+      set follow(value) { keep(followKey, value) },
+      open: () => Natif.launch({ id: kept(aiKey).id, beside: beside() }),
+    },
+    // What another app has shared with Blocus, once.
+    async received() {
+      const { text = '', files = [], error = '' } = ios ? {} : await Natif.received()
+      const all = []
+      for (const { path, name, type } of files) {
+        const { uri } = await Filesystem.getUri({ path, directory: 'CACHE' })
+        const content = await network(window.Capacitor.convertFileSrc(uri)).then(response => response.blob())
+        const extension = { 'application/pdf': '.pdf', 'image/png': '.png', 'image/jpeg': '.jpg' }[type] ?? ''
+        all.push(new File([content], !name ? `partage${extension}` : extensionOf(name) ? name : name + extension, { type: type ?? '' }))
+      }
+      return { text, files: all, error }
     },
     pen: {
-      withPdfs, statement, editFrames,
+      withPdfs, statement, editFrames, bundle,
       // One new name each time: an app can keep the picture it has already seen under a name.
       async copy(canvas) { await Natif.copyImage({ path: await outgoing(`enonce-${Date.now()}.png`, await png(canvas), 'stylet') }) },
       share: async (name, content) => shareFile(name, content instanceof Blob ? content : await png(content)),
       // Android only: an app that is not in the share sheet can still open a file saved on the device. False: cancelled.
       saveAs: ios ? null : async (name, blob) => (await Natif.saveAs({ path: await outgoing(name, blob), type: blob.type })).saved,
       // iOS tells no app which others are there.
-      apps: ios ? null : async () => (await Natif.apps()).apps,
-      get app() { return notesApp() },
-      set app(value) { localStorage.setItem(appKey, JSON.stringify(value)) },
-      openApp: () => Natif.launch({ id: notesApp().id }),
+      apps: appsFor('image/png'),
+      get app() { return kept(notesKey) },
+      set app(value) { keep(notesKey, value) },
+      openApp: () => Natif.launch({ id: kept(notesKey).id, beside: beside() }),
       worksheet: async options => (await pen()).startWorksheet(options),
       drawElement: async node => (await pen()).drawElement(node),
     },
@@ -910,6 +987,7 @@
 
   // No « quit » on a phone: what is not saved yet goes to disk as soon as the app leaves the screen.
   App.addListener('pause', () => window.blocusBeforeQuit?.())
+  if (!ios) Natif.addListener('shared', () => window.blocusShared?.())
   // No store updates an app installed by hand: it says so when a new version is out, once its file is there.
   let looked = 0
   const lookForUpdate = async () => {

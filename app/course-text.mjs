@@ -3,28 +3,42 @@
 export const aiLimits = { prompt: 300_000, extract: 120_000, sources: 40, quick: 240_000, long: 900_000 }
 const textFile = /\.(txt|md|py|tex|csv|c|java|sql|ipynb|json)$/i
 
-async function pdfText(pdf, pages) {
+const tidy = text => text.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim()
+
+// The text of a PDF's pages: [number, text] for each one wanted. Page 0 means all of them.
+async function pdfPages(pdf, pages) {
   try {
-    // Page 0 means the whole file. A neighbour past the last page does not exist.
+    // A neighbour past the last page does not exist.
     const wanted = pages.has(0) ? Array.from({ length: pdf.numPages }, (_, index) => index + 1) : [...pages].filter(page => page <= pdf.numPages).sort((a, b) => a - b)
     const texts = []
     for (const number of wanted) {
       const page = await pdf.getPage(number)
       const { items } = await page.getTextContent()
-      const text = items.map(item => `${item.str ?? ''}${item.hasEOL ? '\n' : ''}`).join('')
+      texts.push([number, tidy(items.map(item => `${item.str ?? ''}${item.hasEOL ? '\n' : ''}`).join(''))])
       page.cleanup()
-      // Page markers let the AI cite the right page.
-      if (text.trim()) texts.push(`[page ${number}]\n${text}\n`)
       // The desktop app reads in the process that also answers its window: let it breathe between two pages.
       await new Promise(done => setTimeout(done))
     }
-    return texts.join('\n')
+    return texts
   } finally {
     pdf.loadingTask.destroy()
   }
 }
+// Page markers let the AI cite the right page.
+const pdfText = async (pdf, pages) => (await pdfPages(pdf, pages)).filter(([, text]) => text).map(([number, text]) => `[page ${number}]\n${text}\n`).join('\n')
+
+// How many characters each page of a course file gives: where to cut a long file, and which pages are pictures only.
+// A text file counts as one page; a file that is missing or cannot be read gives [].
+export async function pageSizes(path, { read, openPdf }) {
+  const isPdf = /\.pdf$/i.test(path)
+  const content = isPdf || textFile.test(path) ? await read(path) : null
+  if (!content) return []
+  if (!isPdf) return [tidy(new TextDecoder().decode(content)).length]
+  return openPdf(content).then(pdf => pdfPages(pdf, new Set([0]))).then(pages => pages.map(([, text]) => text.length), () => [])
+}
 
 // The cited pages of a PDF, or a whole text file. A cited page comes with its neighbours: an explanation often runs over two slides.
+// { path, from, to } asks for those pages and no other.
 // `read(path)` gives the file's bytes, or null when it is not there; `openPdf(bytes)` gives a PDF.js document.
 // `empty` lists the files that gave no text (scans, handwriting); `cut` says the caps dropped some of it, `cutAt` where.
 async function courseText(sources, { read, openPdf }) {
@@ -33,7 +47,9 @@ async function courseText(sources, { read, openPdf }) {
     if (typeof source?.path !== 'string') continue
     if (!byFile.has(source.path)) byFile.set(source.path, new Set())
     const page = Number(source.page)
-    if (!Number.isInteger(page) || page < 1) byFile.get(source.path).add(0)
+    if (Number.isInteger(source.from) && Number.isInteger(source.to)) {
+      for (let number = Math.max(1, source.from); number <= Math.min(source.to, source.from + 5000); number++) byFile.get(source.path).add(number)
+    } else if (!Number.isInteger(page) || page < 1) byFile.get(source.path).add(0)
     else for (const near of [page - 1, page, page + 1]) if (near > 0) byFile.get(source.path).add(near)
   }
   const parts = []
@@ -47,7 +63,7 @@ async function courseText(sources, { read, openPdf }) {
     const content = isPdf || textFile.test(path) ? await read(path) : null
     let text = ''
     if (content) text = isPdf ? await openPdf(content).then(pdf => pdfText(pdf, pages)).catch(error => { console.error(path, error.message); return '' }) : new TextDecoder().decode(content)
-    text = text.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim()
+    text = tidy(text)
     // A few stray characters per page is what a scanned or handwritten deck gives.
     if (text.replace(/\[page \d+\]/g, '').replace(/\s/g, '').length < 40) { empty.push(path); continue }
     if (text.length > aiLimits.extract - size) {

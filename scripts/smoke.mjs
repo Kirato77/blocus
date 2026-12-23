@@ -235,6 +235,22 @@ try {
   assert.ok(await until(() => existsSync(join(folder, 'TEST102', 'Images', 'Schéma 1-2.png')), 10), 'the import did not bring the pictures back')
   await until(async () => (await evaluate(`document.querySelector('#save-state').textContent`)) === 'Enregistré', 10)
 
+  // Saved elsewhere meanwhile (another PC on the same folder): the changes of both are kept.
+  const stored = await api('GET', '/api/donnees')
+  stored.courses[0].tasks.push({ text: 'Tâche de l’autre PC', date: '', done: false })
+  await api('PUT', '/api/donnees', stored, { 'x-blocus-rev': String(stored.rev) })
+  await evaluate(`data.courses[0].notes = 'Écrit sur ce PC.'; save(); true`)
+  const joined = await until(async () => { const now = (await api('GET', '/api/donnees')).courses[0]; return now.notes === 'Écrit sur ce PC.' && now.tasks.some(task => task.text === 'Tâche de l’autre PC') }, 10)
+  assert.ok(joined, `the changes of two PCs were not joined: ${await evaluate('statusLine.textContent')}`)
+  assert.equal(await evaluate('conflict'), false)
+
+  // A file of another device, merged: nothing of this one goes away.
+  await evaluate(`(() => { const other = structuredClone({ ...data, courses: [{ ...data.courses[0], notes: '', tasks: [{ text: 'Tâche de la tablette' }], stamps: {} }] })
+    const files = new DataTransfer(); files.items.add(new File([JSON.stringify({ app: 'blocus', version: 2, data: other })], 'export.json')); const input = document.querySelector('#import-file'); input.files = files.files; input.dispatchEvent(new Event('change')) })()`)
+  assert.ok(await until(() => evaluate(`Boolean(document.querySelector('dialog [value=fusionner]'))`), 10), 'the import does not offer to merge')
+  await evaluate(`document.querySelector('dialog [value=fusionner]').click(); true`)
+  assert.ok(await until(async () => { const now = (await api('GET', '/api/donnees')).courses[0]; return now.notes === 'Écrit sur ce PC.' && now.tasks.length >= 2 && now.tasks.some(task => task.text === 'Tâche de la tablette') }, 10), 'the merge lost something')
+
   // The page comes back when its process dies.
   const { webSocketDebuggerUrl } = await fetch(`http://127.0.0.1:${app.debugPort}/json/version`).then(response => response.json())
   const whole = new WebSocket(webSocketDebuggerUrl)

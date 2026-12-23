@@ -84,7 +84,7 @@ Tes données ne sont jamais touchées par une mise à jour.
 
 ## Premier lancement
 
-1. Blocus te demande où ranger tes données. Choisis un dossier. Tu peux le synchroniser (Nextcloud, Drive, clé USB…) pour tout retrouver sur un autre PC, mais n'ouvre pas Blocus sur deux PC en même temps : le second voit que le fichier a changé et te demande de recharger.
+1. Blocus te demande où ranger tes données. Choisis un dossier. Tu peux le synchroniser (Nextcloud, Drive, clé USB…) pour tout retrouver sur un autre PC, même avec Blocus ouvert sur deux PC : celui qui enregistre en second réunit ses changements et ceux du premier. Laisse quand même ton outil finir sa copie avant de changer de PC.
 2. Commence avec un planning vide, ou importe un fichier : un export Blocus, ou un programme partagé par un ami.
 3. Ajoute tes cours à la main, ou importe-les depuis Moodle dans Réglages.
 
@@ -135,12 +135,18 @@ Apple n'autorise pas l'installation directe. `blocus-ios.ipa` n'est pas signé :
 
 ### D'un appareil à l'autre, et retour
 
-**Tes appareils ne se synchronisent pas entre eux.** Pour passer de l'un à l'autre :
-1. sur le premier, Réglages → Exporter (en 0.6.0 ou plus récent : avant, les images n'étaient pas dans le fichier) ;
-2. envoie-toi le fichier (Drive, e-mail, câble…) ;
-3. sur le second, Réglages → Importer. Fiches, progression, tâches, notes et images des fiches arrivent, et **remplacent** ce qu'il y avait.
+1. Sur le premier, Réglages → Exporter.
+2. Envoie-toi le fichier (Drive, e-mail, câble, Quick Share…).
+3. Sur le second, Réglages → Importer, puis « Fusionner ». Sur Android, « Partager » le fichier vers Blocus fait la même chose.
 
-Les PDF et les autres fichiers du cours ne sont pas dans l'export : « Tout télécharger », sur la page de chaque cours, reprend ceux qui viennent du web, et « Ajouter un fichier » sert pour les autres. Un ordinateur en 0.4.0 ou 0.5.0 lit aussi ce fichier, mais sans les images.
+« Fusionner » réunit ce que tu as fait des deux côtés : fiches, progression, tâches, notes, corrections et images. Quand la même chose a changé des deux côtés :
+- la plus récente est gardée ;
+- pour une fiche révisée sur les deux, la dernière révision dit où tu en es, et tous les jours de révision comptent ;
+- deux notes différentes sont gardées l'une sous l'autre.
+
+Une chose supprimée d'un côté l'est aussi de l'autre. Blocus retient les dates de ces changements depuis la version 0.8.0 : installe-la sur les deux appareils. Entre deux copies plus anciennes, il garde tout et ne supprime rien. « Tout remplacer » efface d'abord ce qu'il y a sur l'appareil. Une copie de sauvegarde est faite avant, dans les deux cas.
+
+Les PDF et les autres fichiers du cours ne sont pas dans l'export : « Tout télécharger », sur la page de chaque cours, reprend ceux qui viennent du web, et « Ajouter un fichier » sert pour les autres.
 
 ### Ce qui change sur un téléphone ou une tablette
 
@@ -157,17 +163,28 @@ Blocus prépare l'énoncé, tu écris dans l'app que tu aimes : Nebo (devenu MyS
 
 **Un exercice.** Sur sa fiche, touche « Faire au stylet ». Blocus cherche l'énoncé dans le PDF cité par la fiche et le découpe, sans la solution.
 1. Touche « Copier et ouvrir ». La première fois, choisis ton app dans la liste (à changer dans Réglages → Sur cet appareil). Sur iPhone et iPad, « Copier l'image », puis ouvre ton app toi-même.
-2. Dans ton app : appui long sur la page, puis « Coller ». Avec l'écran partagé en deux, Blocus et ton app restent côte à côte.
+2. Dans ton app : appui long sur la page, puis « Coller ».
+
+Sur une tablette Android (12L ou plus récent), ton app s'ouvre à côté de Blocus. Si la tienne préfère l'ouvrir en grand, partage l'écran une fois à la main : Blocus garde ensuite les deux côte à côte. Pour ne plus le faire : Réglages → Sur cet appareil.
 
 Le cadre n'est pas bon ? « Ajuster le cadre » : tire un bord ou un coin avec le doigt ou le stylet, déplace-le par son milieu, ou trace-en un autre. « + Morceau » ajoute la suite de l'énoncé, même sur une autre page. Blocus retient ton choix. Dans un doute (énoncé introuvable, solution mêlée au texte), il prend le texte de la fiche. Regarde quand même l'image avant de la copier : un corrigé mis en page autrement peut lui échapper.
 
 **Une série.** Dans Academy, sur la vue d'ensemble du cours, « Exercices au stylet » fait un seul PDF avec un énoncé par page et de la place pour écrire (quadrillé, ligné ou blanc) : les exercices du jour, un chapitre, ou ceux que tu coches. « Envoyer à mon app » l'ouvre par le menu de partage. Si ton app n'y est pas, « Enregistrer sur l'appareil » (Android), puis importe le fichier depuis ton app.
 
+**Corriger ma copie.** Dans ton app de notes, exporte la page (PDF ou image) et choisis « Partager » → Blocus. Il propose le dernier exercice envoyé ; tu peux en choisir un autre. « Faire corriger par mon IA » met l'énoncé et ta copie dans un PDF, et l'envoie avec la correction de la fiche. L'IA dit ce qu'elle lit, montre la première erreur et donne un indice, sans écrire la solution. Ensuite :
+- « Coller la réponse », puis « À refaire », garde la correction dans le **carnet d'erreurs** du cours, à relire la veille de l'examen ;
+- « Réussi » ou « À refaire » met ton plan à jour.
+
+Le PDF d'une série, une fois rempli, se corrige de la même façon, en une fois. Sur iPhone et iPad, enregistre ta page dans Fichiers, puis « Corriger ma copie » → « Choisir un fichier ». Une photo d'une feuille marche aussi. Une IA lit parfois mal une écriture : regarde ce qu'elle a retranscrit.
+
 **N'importe quelle page.** Dans un PDF ouvert, « Découper » fait la même chose sans fiche.
 
 ### IA sur un téléphone ou une tablette
 
-- **Sans rien configurer** : chaque bouton IA prépare la question, avec le texte de la fiche et les fichiers du cours concernés, et l'envoie à ton app Claude, ChatGPT ou autre par le menu de partage. Elle répond avec le compte que tu as déjà. La question est aussi copiée, au cas où l'app s'ouvrirait sans elle.
+- **Sans rien configurer** : chaque bouton IA prépare la question, avec le texte de la fiche et les fichiers du cours concernés, et l'envoie à ton app Claude, ChatGPT ou autre. Elle répond avec le compte que tu as déjà. La question est aussi copiée, au cas où l'app s'ouvrirait sans elle.
+  - Sur Android, choisis ton app une fois : ensuite, un appui suffit, et sur une tablette elle s'ouvre à côté de Blocus.
+  - « Nouvelle conversation », sous les boutons, devient « même conversation » quand tu le touches : Blocus copie la question et ramène ton app là où tu l'avais laissée. Il te reste à coller. Aucune app ne permet d'écrire à ta place dans une conversation ouverte.
+  - **Créer des fiches** : Academy → Ajouter des fiches. Coche les fichiers d'un chapitre, envoie, copie la réponse, puis « Coller la réponse ».
 - **Avec ta propre clé API Claude (facultatif)** : les réponses arrivent dans Blocus, avec le texte de tes slides et les pages citées. Réglages → Intelligence artificielle.
   - **C'est payant, à part de tout abonnement** : un abonnement Claude ou ChatGPT ne paie pas l'API. Elle se facture à l'usage, sur un compte [platform.claude.com](https://platform.claude.com) avec du crédit prépayé. Fin 2026, un million de tokens coûte 2 $ en entrée et 10 $ en sortie avec Sonnet, 4 $ et 20 $ avec Opus ([tarifs](https://platform.claude.com/docs/en/about-claude/pricing)) : quelques centimes par question, davantage pour écrire des fiches. Mets-toi une limite de dépense.
   - La clé est gardée par le trousseau iOS ou l'Android Keystore. Si ce stockage ne marche pas, Blocus refuse la clé au lieu de la ranger ailleurs. Un bouton la supprime.

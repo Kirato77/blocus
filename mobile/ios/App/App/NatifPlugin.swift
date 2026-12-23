@@ -14,6 +14,8 @@ class NatifPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentInteractionControllerD
         CAPPluginMethod(name: "removeKey", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "open", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "copyImage", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "copyText", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "pasteText", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "site", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "evaluate", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "showSite", returnType: CAPPluginReturnPromise),
@@ -95,6 +97,16 @@ class NatifPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentInteractionControllerD
         } catch {
             call.reject(error.localizedDescription, nil, error)
         }
+    }
+
+    @objc func copyText(_ call: CAPPluginCall) {
+        UIPasteboard.general.string = call.getString("text") ?? ""
+        call.resolve()
+    }
+
+    /// iOS asks the student first.
+    @objc func pasteText(_ call: CAPPluginCall) {
+        call.resolve(["text": UIPasteboard.general.string ?? ""])
     }
 
     /// Opens an address in the web view of the student's sites, and answers once it is loaded.

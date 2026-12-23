@@ -388,6 +388,10 @@
     // Everything was just replaced (import, new start): the next save asks for a copy of what it overwrites.
     let replacing = false
     const dirty = () => edits !== savedEdits
+    // The texts of the records at the last save, to stamp what changes after it (« Two copies of the planner »).
+    let known = null
+    // Takes in a whole planner, as it was read, imported or merged: nothing in it counts as a change made here.
+    const adopt = planner => { data = planner; known = textsOf(planner) }
     const pendingKey = 'blocus-pending'
 
     let ui = {}
@@ -515,9 +519,9 @@
     }
 
     // Short notices; a deletion comes with « Annuler » instead of a confirmation beforehand.
-    function toast(text, undo) {
+    function toast(text, undo, label = 'Annuler') {
       const item = h('div', { class: 'toast' }, h('span', {}, text),
-        undo && h('button', { type: 'button', class: 'link-btn', onclick: () => { item.remove(); undo() } }, 'Annuler'))
+        undo && h('button', { type: 'button', class: 'link-btn', onclick: () => { item.remove(); undo() } }, label))
       document.querySelector('#toasts').append(item)
       setTimeout(() => item.remove(), undo ? 8000 : 4000)
     }
@@ -547,7 +551,7 @@
     function blankCourse(code = '') {
       return { code, title: '', hue: Math.round((data?.courses.length ?? 0) * 137.5 % 360), exams: [], skip: false,
         material: '', rules: '', method: '', notes: '', links: [], pages: [], files: [], ignored: [], tasks: [],
-        academy: { concepts: [], exercises: [] }, academyState: {}, planned: {} }
+        academy: { concepts: [], exercises: [] }, academyState: {}, planned: {}, errors: [], stamps: {} }
     }
 
     // What is read may come from an older version, a file edited by hand or a friend: a wrong type must never break a page.
@@ -565,8 +569,11 @@
         if (Number.isFinite(settings[key])) settings[key] = Math.min(max, Math.max(min, settings[key]))
         else delete settings[key]
       }
+      settings.stamps = normalizeStamps(settings.stamps)
+      if (!Number.isFinite(settings.merged)) delete settings.merged
       return settings
     }
+    const normalizeStamps = value => Object.fromEntries(Object.entries(isObject(value) ? value : {}).filter(([, time]) => Number.isFinite(time) && time > 0))
 
     function normalizeState(state) {
       const clean = { ...state }
@@ -589,6 +596,9 @@
           academy: normalizeAcademy(course.academy),
           academyState: Object.fromEntries(Object.entries(isObject(course.academyState) ? course.academyState : {}).filter(([, state]) => isObject(state)).map(([id, state]) => [id, normalizeState(state)])),
           planned: Object.fromEntries(Object.entries(isObject(course.planned) ? course.planned : {}).filter(([date, count]) => validDate(date) && Number.isInteger(count))),
+          errors: list(course.errors).filter(entry => typeof entry?.sheet === 'string' && typeof entry.text === 'string' && validDate(entry.date))
+            .map(({ sheet, date, text }) => ({ sheet, date, text: text.slice(0, 8000) })),
+          stamps: normalizeStamps(course.stamps),
         })),
       }
     }
@@ -604,6 +614,179 @@
         if (current) return normalize(current)
       } catch {}
       return null
+    }
+
+    // ---------- Two copies of the planner (computer, tablet) made one ----------
+
+    // A copy is a set of records, each with a key: a sheet, its progress, a task, a file, a field of a course… Its stamp is
+    // the time of its last change, on whichever device; a stamp without a record means that it was deleted then.
+    // Stamps start with version 0.8.0: a record without one counts as the oldest, and nothing is deleted without one.
+    const recordLists = { fichier: [course => course.files, file => file.path], tache: [course => course.tasks, task => task.text],
+      notion: [course => course.academy.concepts, item => item.id], exercice: [course => course.academy.exercises, item => item.id], erreur: [course => course.errors, entry => `${entry.sheet} ${entry.date}`] }
+    const recordMaps = { etat: 'academyState', jour: 'planned' }
+    // Each device has its own AI.
+    const ownSettings = ['aiTool', 'aiModel', 'ai']
+
+    function recordsOf(course) {
+      const records = new Map()
+      const { code, stamps, files, tasks, academy, academyState, planned, errors, ...fields } = course
+      for (const [name, value] of Object.entries(fields)) records.set(`champ/${name}`, value)
+      for (const [kind, [items, name]] of Object.entries(recordLists)) {
+        for (const item of items(course)) {
+          const base = `${kind}/${name(item)}`
+          let key = base
+          for (let n = 2; records.has(key); n++) key = `${base}/${n}`
+          records.set(key, item)
+        }
+      }
+      for (const [kind, name] of Object.entries(recordMaps)) for (const [id, value] of Object.entries(course[name])) records.set(`${kind}/${id}`, value)
+      return records
+    }
+    function courseFrom(code, records, stamps) {
+      const course = { ...blankCourse(code), stamps }
+      for (const [key, value] of records) {
+        const [kind, name] = [key.slice(0, key.indexOf('/')), key.slice(key.indexOf('/') + 1)]
+        if (kind === 'champ') course[name] = value
+        else if (recordMaps[kind]) course[recordMaps[kind]][name] = value
+        else recordLists[kind][0](course).push(value)
+      }
+      return course
+    }
+    const settingRecords = settings => new Map(Object.entries(settings).filter(([name]) => !['stamps', 'merged', ...ownSettings].includes(name)).map(([name, value]) => [`reglage/${name}`, value]))
+
+    // The text of every record, by course ('' for the settings): what a save compares to know what has changed.
+    const textsOf = planner => new Map([['', new Map([...settingRecords(planner.settings), ...planner.courses.map(course => [`cours/${course.code}`, true])].map(([key, value]) => [key, JSON.stringify(value)]))],
+      ...planner.courses.map(course => [`/${course.code}`, new Map([...recordsOf(course)].map(([key, value]) => [key, JSON.stringify(value)]))])])
+
+    const latestStamp = planner => [planner.settings, ...planner.courses].reduce((latest, { stamps }) => Object.values(stamps).reduce((a, b) => Math.max(a, b), latest), planner.settings.merged ?? 0)
+
+    // Stamps what changed since `before`, whatever part of the page changed it. Returns the new texts.
+    function stampChanges(planner, before, clock = Date.now()) {
+      const after = textsOf(planner)
+      if (!before) return after
+      // This device's clock may be behind the other's: what changes after a merge is still the most recent.
+      const now = Math.max(clock, latestStamp(planner) + 1)
+      const compare = (stamps, was, is) => {
+        for (const [key, text] of is) if (was?.get(key) !== text) stamps[key] = now
+        for (const key of was?.keys() ?? []) if (!is.has(key)) stamps[key] = now
+      }
+      compare(planner.settings.stamps, before.get(''), after.get(''))
+      for (const course of planner.courses) compare(course.stamps, before.get(`/${course.code}`), after.get(`/${course.code}`))
+      return after
+    }
+
+    // Without a stamp to tell which is newer: the fuller one, and always the same one on both devices.
+    const fuller = (a, b) => {
+      const [left, right] = [JSON.stringify(a), JSON.stringify(b)]
+      return left.length !== right.length ? (left.length > right.length ? a : b) : left > right ? a : b
+    }
+    // `a` and `b`: { value, time, merged }, where `merged` is when that copy last took in another one.
+    const settleRecord = {
+      // Two days of study on two devices: both count, and the last one says where the sheet stands.
+      etat(a, b) {
+        const days = item => [firstSeen(item.value), item.value.seen, ...reviewDays(item.value)].filter(Boolean)
+        const all = [...new Set([...days(a), ...days(b)])].sort()
+        const order = (a.value.seen ?? '').localeCompare(b.value.seen ?? '') || a.time - b.time || (a.value.status === 'revoir') - (b.value.status === 'revoir')
+        const last = order > 0 ? a.value : order < 0 ? b.value : fuller(a.value, b.value)
+        return all.length ? { ...last, first: all[0], reviews: all.slice(1) } : last
+      },
+      tache: (a, b) => a.time !== b.time ? newer(a, b) : Boolean(a.value.done) !== Boolean(b.value.done) ? (a.value.done ? a : b).value : fuller(a.value, b.value),
+      // Written on both devices since they last met: both texts stay.
+      'champ/notes'(a, b) {
+        if (a.value.includes(b.value) || b.value.includes(a.value)) return a.time === b.time ? fuller(a.value, b.value) : newer(a, b)
+        if (a.time < b.merged || b.time < a.merged) return newer(a, b)
+        return [a.value, b.value].sort().join('\n\n— Sur l’autre appareil —\n\n')
+      },
+    }
+    const newer = (a, b) => a.time === b.time ? fuller(a.value, b.value) : (a.time > b.time ? a : b).value
+
+    // `old`: the time of a record of `a` that has no stamp.
+    function mergeRecords(a, b, aStamps, bStamps, merged, old = 0) {
+      const records = new Map()
+      const stamps = {}
+      // The larger copy gives the order; what only the other one has goes after its own neighbour, or last.
+      const [main, other] = (a.size - b.size || (JSON.stringify([...a.keys()]) > JSON.stringify([...b.keys()]) ? 1 : -1)) > 0 ? [a, b] : [b, a]
+      const order = [...main.keys()]
+      const kindOf = key => key.slice(0, key.indexOf('/'))
+      let before = ''
+      for (const key of other.keys()) {
+        if (!main.has(key)) order.splice(kindOf(before) === kindOf(key) ? order.indexOf(before) + 1 : order.length, 0, key)
+        before = key
+      }
+      for (const key of order) {
+        const [left, right] = [{ value: a.get(key), time: aStamps[key] ?? (a.has(key) ? old : 0), merged: merged[0] }, { value: b.get(key), time: bStamps[key] ?? 0, merged: merged[1] }]
+        const time = Math.max(left.time, right.time)
+        if (time > old) stamps[key] = time
+        if (!a.has(key) || !b.has(key)) {
+          const [here, gone] = a.has(key) ? [left, right] : [right, left]
+          if (gone.time <= here.time) records.set(key, here.value)
+        } else if (JSON.stringify(left.value) === JSON.stringify(right.value)) records.set(key, left.value)
+        else records.set(key, (settleRecord[key] ?? settleRecord[kindOf(key)] ?? newer)(left, right))
+      }
+      for (const [key, time] of [...Object.entries(aStamps), ...Object.entries(bStamps)]) if (!a.has(key) && !b.has(key)) stamps[key] = Math.max(stamps[key] ?? 0, time)
+      return { records, stamps }
+    }
+
+    // Written by an AI on each device before 0.8.0, two different sheets can have the same id: one takes another.
+    function parted(course, other) {
+      const lists = item => [...item.academy.concepts, ...item.academy.exercises]
+      const theirs = new Map(lists(other).map(item => [item.id, item]))
+      const ids = new Set([...theirs.keys(), ...lists(course).map(item => item.id)])
+      const moved = new Map()
+      for (const item of lists(course)) {
+        const twin = theirs.get(item.id)
+        if (!twin || twin.title === item.title || [course, other].some(({ stamps }) => stamps[`notion/${item.id}`] ?? stamps[`exercice/${item.id}`]) || fuller(item, twin) === item) continue
+        let n = 2
+        while (ids.has(`${item.id}-${n}`)) n++
+        moved.set(item.id, `${item.id}-${n}`)
+        ids.add(`${item.id}-${n}`)
+      }
+      if (!moved.size) return course
+      const id = value => moved.get(value) ?? value
+      return { ...course, academyState: Object.fromEntries(Object.entries(course.academyState).map(([key, state]) => [id(key), state])),
+        errors: course.errors.map(entry => ({ ...entry, sheet: id(entry.sheet) })),
+        academy: { concepts: course.academy.concepts.map(item => ({ ...item, id: id(item.id) })), exercises: course.academy.exercises.map(item => ({ ...item, id: id(item.id), concepts: item.concepts.map(id) })) } }
+    }
+
+    // Neither copy is changed. Both devices get the same result, whichever is `a`; only the choice of AI stays the one of `a`.
+    // `mine`: `b` is not another copy but a friend's programme, which adds to `a` and changes nothing in it.
+    function mergePlanners(a, b, { mine = false, now = Date.now() } = {}) {
+      const merged = [a.settings.merged ?? 0, b.settings.merged ?? 0]
+      const old = mine ? 1 : 0
+      const byCode = planner => new Map(planner.courses.map(course => [course.code, course]))
+      const [left, right] = [byCode(a), byCode(b)]
+      // A course is as recent as its latest record: deleted here, but studied there since, it stays.
+      const latest = planner => ({ ...planner.settings.stamps, ...Object.fromEntries(planner.courses.map(course => [`cours/${course.code}`, Math.max(old, ...Object.values(course.stamps))])) })
+      const marks = planner => new Map([...(mine && planner === b ? [] : settingRecords(planner.settings)), ...planner.courses.map(course => [`cours/${course.code}`, true])])
+      const { records, stamps } = mergeRecords(marks(a), marks(b), latest(a), latest(b), merged, old)
+      const settings = Object.fromEntries(ownSettings.filter(name => name in a.settings).map(name => [name, a.settings[name]]))
+      const courses = []
+      for (const [key, value] of records) {
+        if (key.startsWith('reglage/')) { settings[key.slice(8)] = value; continue }
+        delete stamps[key]
+        const code = key.slice(6)
+        const [one, two] = [left.get(code), right.get(code)]
+        if (!one || !two) { courses.push(structuredClone(one ?? two)); continue }
+        const [first, second] = [parted(one, two), parted(two, one)]
+        const result = mergeRecords(recordsOf(first), recordsOf(second), first.stamps, second.stamps, merged, old)
+        courses.push(structuredClone(courseFrom(code, result.records, result.stamps)))
+      }
+      return { version: 2, settings: { ...settings, stamps, merged: Math.max(now, latestStamp(a), latestStamp(b)) }, courses }
+    }
+
+    // What `after` brings to `before`, in words; '' when nothing.
+    function describeChanges(before, after) {
+      const count = { etat: 0, notion: 0, tache: 0, fichier: 0, champ: 0, cours: 0, erreur: 0 }
+      for (const scope of new Set([...before.keys(), ...after.keys()])) {
+        const [was, is] = [before.get(scope) ?? new Map(), after.get(scope) ?? new Map()]
+        for (const key of new Set([...was.keys(), ...is.keys()])) {
+          const kind = key.slice(0, key.indexOf('/'))
+          if (was.get(key) !== is.get(key)) count[{ exercice: 'notion', reglage: 'champ', jour: 'etat' }[kind] ?? kind]++
+        }
+      }
+      const lines = [count.cours && plural(count.cours, 'cours', 'cours'), count.notion && plural(count.notion, 'fiche'), count.etat && plural(count.etat, 'progression'),
+        count.tache && plural(count.tache, 'tâche'), count.fichier && plural(count.fichier, 'fichier de cours', 'fichiers de cours'), count.erreur && plural(count.erreur, 'correction'), count.champ && plural(count.champ, 'réglage')]
+      return lines.filter(Boolean).join(', ')
     }
 
     let saveTimer
@@ -639,6 +822,7 @@
     function flush() {
       clearTimeout(saveTimer)
       if (!token || !data || conflict) return saving
+      known = stampChanges(data, known)
       const snapshot = JSON.stringify(data)
       const sent = edits
       const replaces = replacing
@@ -655,8 +839,9 @@
           showSaveState('Enregistré')
           statusLine.replaceChildren()
         },
-        error => {
+        async error => {
           showSaveState('Non enregistré', true)
+          if (error.status === 412 && await joinStored()) return
           if ([412, 428].includes(error.status)) {
             conflict = true
             showConflict()
@@ -664,9 +849,24 @@
         }).finally(() => inFlight--)
       return saving
     }
+    // Another window or PC has saved meanwhile: its changes and these ones, together, are saved next.
+    async function joinStored() {
+      try {
+        const stored = await api('GET', '/api/donnees')
+        if (!stored) return false
+        known = stampChanges(data, known)
+        adopt(mergePlanners(data, normalize(stored)))
+        serverRev = stored.rev
+        save()
+        render()
+        toast('Des changements faits ailleurs ont été réunis avec les tiens.')
+        return true
+      } catch { return false }
+    }
     // A closing tab cannot wait for a 1 MB save: keep it in this browser, boot() replays it if nothing changed meanwhile.
     window.addEventListener('pagehide', () => {
       if (!token || !data || !dirty() || conflict) return
+      known = stampChanges(data, known)
       try { localStorage.setItem(pendingKey, JSON.stringify({ rev: serverRev, data })) } catch {}
       const body = JSON.stringify(data)
       if (body.length < 60000) fetch('/api/donnees', { method: 'PUT', keepalive: true, headers: { 'x-blocus': token, 'content-type': 'application/json', ...revHeader() }, body }).catch(() => {})
@@ -679,7 +879,7 @@
       try {
         const stored = await api('GET', '/api/donnees')
         if (!stored || stored.rev == null || stored.rev === serverRev || dirty() || inFlight) return
-        data = normalize(stored)
+        adopt(normalize(stored))
         serverRev = stored.rev
         lastSaved = JSON.stringify(data)
         render()
@@ -1427,7 +1627,7 @@
           h('p', { class: 'muted small' }, 'Efface tous les cours, tâches et notes de Blocus. Les fichiers des cours restent sur ton ' + (mobile ? 'appareil.' : 'disque.')),
           h('div', {}, h('button', { type: 'button', class: 'btn danger', onclick: async () => {
             if (!await ask({ title: 'Tout effacer ?', text: 'Tes cours, tâches, notes, fiches et ta progression disparaissent de Blocus. Exporte-les d’abord si tu veux les garder.\n' + backupPlace, ok: 'Tout effacer', danger: true })) return
-            data = null
+            data = known = null
             if (!token) localStorage.removeItem(storageKey)
             renderOnboarding({})
           } }, 'Tout effacer'))))
@@ -1437,15 +1637,19 @@
     function renderPhone() {
       return h('section', { class: 'panel stack' },
         h('h2', {}, 'Sur cet appareil'),
-        h('p', {}, h('strong', {}, 'Tes appareils ne se synchronisent pas entre eux.'), ' Chacun garde ses propres données. Importer un fichier remplace tout ce qu’il y a sur l’appareil : travaille sur un seul à la fois.'),
+        h('p', {}, h('strong', {}, 'Passer d’un appareil à l’autre'), ' : exporte sur l’un, importe sur l’autre, puis choisis « Fusionner ». Le travail fait des deux côtés est réuni.'),
         h('ol', { class: 'rich' },
           h('li', {}, 'Sur l’ordinateur : Réglages → Exporter, puis envoie-toi le fichier (Drive, e-mail, câble…).'),
-          h('li', {}, 'Ici : Mes données → Importer. Fiches, progression, tâches et images arrivent avec.'),
+          h('li', {}, mobile.ios ? 'Ici : Mes données → Importer. Fiches, progression, tâches et images arrivent avec.' : 'Ici : ouvre le fichier avec « Partager » → Blocus, ou Mes données → Importer. Fiches, progression, tâches et images arrivent avec.'),
           h('li', {}, 'Pour le retour, fais l’inverse : Exporter ici, Importer sur l’ordinateur.')),
         h('p', { class: 'muted small' }, 'Les PDF et les autres fichiers du cours ne sont pas dans l’export : reprends-les en ligne avec « Tout télécharger », ou ajoute-les depuis la page du cours.'),
         h('p', { class: 'muted small' }, 'Tes données sont dans l’espace privé de l’app : la désinstaller les efface. Exporte-les avant.'),
         mobile.pen.apps && h('div', { class: 'row' }, h('span', {}, `App pour écrire au stylet : ${mobile.pen.app?.label ?? 'pas encore choisie'}.`),
-          h('button', { type: 'button', class: 'btn', onclick: () => chooseNotesApp().then(render) }, 'Choisir')),
+          h('button', { type: 'button', class: 'btn', onclick: () => chooseApp(mobile.pen).then(render) }, 'Choisir')),
+        mobile.ai.apps && h('div', { class: 'row' }, h('span', {}, `App d’IA : ${mobile.ai.app?.label ?? 'pas encore choisie'}.`),
+          h('button', { type: 'button', class: 'btn', onclick: () => chooseApp(mobile.ai).then(render) }, 'Choisir')),
+        mobile.pen.apps && h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: mobile.beside, onchange: event => { mobile.beside = event.target.checked } }),
+          h('span', {}, 'Sur une tablette, ouvrir ces apps à côté de Blocus (écran partagé)')),
         h('div', {}, h('button', { type: 'button', class: 'btn', onclick: chooseBackup }, 'Restaurer une copie de sauvegarde')))
     }
 
@@ -1617,6 +1821,8 @@
     function shareProgram() {
       const program = structuredClone(data)
       program.settings.daysOff = []
+      program.settings.stamps = {}
+      delete program.settings.merged
       // Pace and AI choices are personal: the friend's own defaults and installed tools apply.
       for (const key of ['aiTool', 'aiModel', 'minutesConcept', 'minutesExercise', 'maxHours']) delete program.settings[key]
       for (const course of program.courses) {
@@ -1627,6 +1833,8 @@
         course.academy = { concepts: [], exercises: [] }
         course.academyState = {}
         course.planned = {}
+        course.errors = []
+        course.stamps = {}
       }
       saveFile('programme-blocus.json', 'application/json', JSON.stringify({ app: 'blocus', version: 2, data: program }, null, 1))
     }
@@ -1654,9 +1862,9 @@
         const stored = await api('GET', '/api/donnees')
         serverRev = stored?.rev ?? null
         // A new empty folder takes the current data with it; a folder that already has Blocus data wins.
-        if (stored) { data = normalize(stored); lastSaved = JSON.stringify(data) }
+        if (stored) { adopt(normalize(stored)); lastSaved = JSON.stringify(data) }
         else if (data) { lastSaved = null; await flush() }
-        else data = localData()
+        else { data = localData(); known = data && textsOf(data) }
         data ? render() : renderOnboarding({})
       } catch (error) {
         notify(error.message)
@@ -1669,7 +1877,7 @@
       setHeader()
       const choice = (title, text, onclick) => h('button', { type: 'button', class: 'choice', onclick }, h('strong', {}, title), h('span', { class: 'muted small' }, text))
       const start = value => {
-        data = value
+        adopt(value)
         replacing = true
         ui.view = data.courses.length ? 'today' : 'settings'
         save()
@@ -1683,7 +1891,7 @@
             h('div', { class: 'row', style: 'gap: 12px 18px' }, h('button', { type: 'button', class: 'btn primary', onclick: () => chooseRoot() }, 'Choisir mon dossier Blocus'),
               h('button', { type: 'button', class: 'link-btn', onclick: () => chooseRoot({ typed: true }) }, 'Indiquer le chemin à la main'))]
           : [h('p', { class: 'muted' }, 'Par quoi veux-tu commencer ?'),
-            mobile && h('p', {}, 'Tu utilises déjà Blocus sur un ordinateur ? Là-bas, va dans Réglages → Exporter, envoie-toi le fichier, puis importe-le ici. Les deux ne se synchronisent pas ensuite.'),
+            mobile && h('p', {}, 'Tu utilises déjà Blocus sur un ordinateur ? Là-bas, va dans Réglages → Exporter, envoie-toi le fichier, puis importe-le ici.'),
             choice('Importer un fichier', mobile ? 'Ton export Blocus (fiches, progression et images), ou un programme partagé par un ami.' : 'Un export Blocus fait sur un autre appareil, ou un programme partagé par un ami.', () => document.querySelector('#import-file').click()),
             choice('Commencer avec un planning vide', token ? 'Ajoute tes cours à la main ou importe-les depuis Moodle.' : 'Ajoute tes cours à la main.', () => start(normalize({})))]))
     }
@@ -1710,6 +1918,7 @@
         if (itemSlugs[ui.academyItem?.kind]) parts.push(itemSlugs[ui.academyItem.kind], ui.academyItem.id)
         if (ui.academyItem?.kind === 'quiz') parts.push('quiz')
         if (ui.academyItem?.kind === 'create') parts.push('ajouter')
+        if (ui.academyItem?.kind === 'errors') parts.push('erreurs')
       }
       return '#/' + parts.map(encodeURIComponent).join('/')
     }
@@ -1724,7 +1933,7 @@
       if (choice === 'academy') {
         if (code) ui.academyCourse = code
         const itemKind = Object.keys(itemSlugs).find(key => itemSlugs[key] === kind)
-        ui.academyItem = itemKind && id ? { kind: itemKind, id } : kind === 'quiz' && ui.quiz?.code === code ? { kind: 'quiz' } : kind === 'ajouter' ? { kind: 'create' } : null
+        ui.academyItem = itemKind && id ? { kind: itemKind, id } : kind === 'quiz' && ui.quiz?.code === code ? { kind: 'quiz' } : kind === 'ajouter' ? { kind: 'create' } : kind === 'erreurs' ? { kind: 'errors' } : null
         ui.reveal = 0
       }
       return true
@@ -1928,41 +2137,112 @@
     document.querySelector('#import-file').addEventListener('change', async event => {
       const file = event.target.files[0]
       event.target.value = ''
-      if (!file) return
+      if (file) await importPlanner(await file.text())
+    })
+
+    async function importPlanner(text) {
       try {
-        const content = JSON.parse(await file.text())
+        const content = JSON.parse(text)
         const imported = fromImport(content)
         if (!imported) throw new Error()
-        if (data && !await ask({ title: 'Remplacer tes données ?', text: 'Tes cours, tâches, notes et fiches actuels sont remplacés par ceux du fichier. ' + backupPlace, ok: 'Remplacer', danger: true })) return
+        const choice = data?.courses.length ? await chooseImport(imported) : 'remplacer'
+        if (!choice) return
         let failed = 0
         for (const course of imported.courses) failed += await unpackPictures(course.code, course.academy, content.images?.[course.code])
         for (const code of Object.keys(localFiles)) delete localFiles[code]
-        data = imported
+        known = data && stampChanges(data, known)
+        const before = known
+        adopt(choice === 'fusionner' ? mergePlanners(data, imported, { mine: isProgram(imported) }) : imported)
         replacing = true
         ui.view = 'today'
         save()
         await flush()
         render()
+        if (choice === 'fusionner') toast(describeChanges(before, known) ? `Réunis : ${describeChanges(before, known)}.` : 'Rien de nouveau dans ce fichier.')
         if (failed) notify(pictureNotice(failed))
       } catch {
         statusLine.textContent = 'Ce fichier n’est pas un export Blocus.'
       }
-    })
+    }
 
-    // Changes kept by pagehide: replayed only onto the version they were made on.
+    // A friend's programme has courses and links, and nothing of one's own work.
+    const isProgram = planner => planner.courses.every(course => !course.notes && !course.academy.concepts.length && !course.academy.exercises.length && !Object.keys(course.academyState).length && !course.errors.length)
+    // « fusionner », « remplacer », or '' to change nothing.
+    const chooseImport = imported => modal([h('h2', {}, 'Que faire de ce fichier ?'),
+      h('p', {}, h('strong', {}, 'Fusionner'), isProgram(imported) ? ' ajoute ses cours, ses liens et ses fichiers aux tiens. Rien de ce que tu as ne change.'
+        : ' réunit les deux : fiches, progression et tâches de chaque côté. Quand la même chose a changé des deux côtés, la plus récente est gardée.'),
+      h('p', {}, h('strong', {}, 'Tout remplacer'), ' efface d’abord tes cours, tâches, notes et fiches actuels.'),
+      h('p', { class: 'muted small' }, backupPlace),
+      h('div', { class: 'actions', style: 'margin-top: 0; justify-content: flex-end' },
+        h('button', { type: 'button', class: 'btn', onclick: event => event.target.closest('dialog').close('') }, 'Annuler'),
+        h('button', { type: 'submit', class: 'btn danger', value: 'remplacer' }, 'Tout remplacer'),
+        h('button', { type: 'submit', class: 'btn primary', value: 'fusionner', autofocus: true }, 'Fusionner'))])
+
+    // Changes kept by pagehide: put back, or merged when the planner has been saved elsewhere since.
     async function replayPending(stored) {
       let pending = null
       try { pending = JSON.parse(localStorage.getItem(pendingKey)) } catch {}
       localStorage.removeItem(pendingKey)
       if (!pending?.data || !stored) return
       const kept = normalize(pending.data)
-      if ((pending.rev ?? null) === serverRev) {
-        data = kept
-        edits++
-        await flush()
-      } else if (JSON.stringify(kept) !== JSON.stringify(data)) {
-        notify('Des changements faits juste avant la fermeture de Blocus n’ont pas été appliqués : la version enregistrée avait changé entre-temps.')
+      if ((pending.rev ?? null) !== serverRev && !describeChanges(textsOf(data), textsOf(kept))) return
+      adopt((pending.rev ?? null) === serverRev ? kept : mergePlanners(data, kept))
+      edits++
+      await flush()
+    }
+
+    // What another app shares with Blocus (Android): a handwritten page, sheets written by an AI, an export, a file of a course.
+    async function takeShared() {
+      const { text, files, error } = await mobile.received()
+      if (!text && !files.length && !error) return
+      if (!data) return inform('Commence d’abord ton planning', 'Choisis par quoi commencer, puis partage le fichier une nouvelle fois.')
+      if (error) notify(`Un fichier partagé n’a pas pu être lu (${error}).`)
+      for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close('')
+      const sheet = files.find(file => /json|^text/.test(file.type) || /\.(json|txt|md)$/i.test(file.name))
+      const written = sheet ? await sheet.text() : files.length ? '' : text
+      if (!written) return files.length && takeCopy(files)
+      let found = null
+      try { found = parseAcademy(written) } catch {}
+      let whole = null
+      try { whole = JSON.parse(written) } catch {}
+      if (whole && fromImport(whole)) return importPlanner(written)
+      if (found) {
+        const course = await askCourse('Des fiches pour quel cours ?', found.code)
+        if (course) await addSheets(course, written).catch(problem => inform('Fiches non ajoutées', problem.message))
+        return
       }
+      const last = lastSent()
+      last ? openCorrection({ ...last, text: written }) : inform('Rien à en faire', 'Ce texte n’est ni une fiche, ni la correction d’un exercice envoyé depuis Blocus.')
+    }
+
+    async function takeCopy(files) {
+      const last = lastSent()
+      const withExercises = active().some(course => course.academy.exercises.length)
+      const pdf = files.every(file => /\.pdf$/i.test(file.name))
+      const choice = withExercises && pdf ? await modal([h('h2', {}, plural(files.length, 'fichier reçu', 'fichiers reçus')), h('p', { class: 'muted small' }, files.map(file => file.name).join(', ')),
+        h('div', { class: 'actions', style: 'margin-top: 0' },
+          h('button', { type: 'submit', class: 'btn primary', value: 'copie', autofocus: true }, 'Corriger ma copie'),
+          h('button', { type: 'submit', class: 'btn', value: 'cours' }, 'Ranger dans un cours'),
+          h('button', { type: 'button', class: 'btn', onclick: event => event.target.closest('dialog').close('') }, 'Annuler'))]) : withExercises ? 'copie' : 'cours'
+      if (choice === 'copie') openCorrection({ ...last, files })
+      if (choice !== 'cours') return
+      const course = await askCourse('Dans quel cours ranger ces fichiers ?')
+      if (!course) return
+      try {
+        await mobile.addFiles(course, files)
+        save()
+        await loadLocal(course.code)
+        render()
+        toast(`${plural(files.length, 'fichier ajouté', 'fichiers ajoutés')} à ${course.code}.`)
+      } catch (problem) { inform('Fichier non ajouté', problem.message) }
+    }
+
+    // Gives a course, or null. No question when there is only one.
+    async function askCourse(title, code = ui.academyCourse) {
+      const courses = active()
+      if (courses.length < 2) return courses[0] ?? null
+      const choice = h('select', { 'aria-label': 'Cours' }, courses.map(course => h('option', { value: course.code, selected: course.code === code }, `${course.code} · ${course.title}`)))
+      return await modal([h('h2', {}, title), choice, dialogButtons('Annuler', 'Choisir')]) === 'ok' ? findCourse(choice.value) : null
     }
 
     async function boot() {
@@ -1977,6 +2257,7 @@
           const stored = await api('GET', '/api/donnees')
           serverRev = stored?.rev ?? null
           data = stored ? normalize(stored) : localData()
+          if (data) known = textsOf(data)
           if (stored) lastSaved = JSON.stringify(data)
           await replayPending(stored)
           if (data && !stored) await flush()
@@ -1988,6 +2269,10 @@
       }
       if (data) readRoute()
       data ? render() : renderOnboarding({})
+      if (mobile) {
+        window.blocusShared = takeShared
+        await takeShared()
+      }
     }
 
     // ---------- Academy ----------
@@ -2170,7 +2455,8 @@
           h('p', { class: 'muted small' }, plan.days.get(date)?.has(eve.code)
             ? 'Dernière ligne droite : finis les fiches ci-dessous, puis interroge-toi sur tout le cours.'
             : 'Pas de nouvelle fiche : interroge-toi sur tout le cours, puis relis les notions ratées.'),
-          h('div', {}, h('button', { type: 'button', class: 'btn', onclick: () => { ui.view = 'academy'; ui.academyCourse = eve.code; startQuiz(eve, eve.academy.concepts, 'Tout le cours') } }, 'M’interroger sur tout'))),
+          h('div', {}, h('button', { type: 'button', class: 'btn', onclick: () => { ui.view = 'academy'; ui.academyCourse = eve.code; startQuiz(eve, eve.academy.concepts, 'Tout le cours') } }, 'M’interroger sur tout'),
+            eve.errors.length > 0 && h('button', { type: 'button', class: 'btn', style: 'margin-left: 8px', onclick: () => openSheets(eve, { kind: 'errors' }) }, `Relire mes erreurs (${eve.errors.length})`))),
         [...(plan.days.get(date)?.values() ?? [])].map(entry => shareRow(entry, date)),
       ]
     }
@@ -2246,14 +2532,17 @@
       concepts: list(incoming?.concepts).map(item => ({ ...item, id: String(item?.id ?? '') })),
       exercises: list(incoming?.exercises).map(item => ({ ...item, id: String(item?.id ?? '') })),
     })
+    // A few signs drawn from a text: the same sheet gets the same id on every device, two different ones do not.
+    const signOf = text => { let sign = 2166136261; for (const letter of text) sign = Math.imul(sign ^ letter.codePointAt(0), 16777619); return (sign >>> 0).toString(36) }
     // Untrusted input (an AI answer, a friend's file): give every item a fresh id that cannot clash.
     function adoptAcademy(course, incoming) {
       const used = new Set([...course.academy.concepts, ...course.academy.exercises].map(item => item.id))
       const slug = title => title.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'fiche'
       const renamed = new Map()
       const fresh = item => {
-        let id = item.id && !used.has(item.id) ? item.id : slug(item.title)
-        for (let n = 2; used.has(id); n++) id = `${slug(item.title)}-${n}`
+        const base = `${slug(item.title)}-${signOf(JSON.stringify({ ...item, id: '' }))}`
+        let id = base
+        for (let n = 2; used.has(id); n++) id = `${base}-${n}`
         used.add(id)
         // Two incoming items may share an id: references keep pointing at the first one.
         if (!renamed.has(item.id)) renamed.set(item.id, id)
@@ -2531,7 +2820,7 @@
         'Ce que je veux surtout comprendre : '].join('\n\n')
     }
 
-    function generatePrompt(course, { local = false, chapter = '', existing = [] } = {}) {
+    function generatePrompt(course, { local = false, chapter = '', existing = [], part = null, files = [] } = {}) {
       const schema = {
         concepts: [{ id: 'pgcd-bezout', chapter: 'Chapitre 2 · Arithmétique', title: 'Identité de Bézout',
           summary: '…', intuition: '…', formal: '…', example: '…', pitfalls: '- …\n- …',
@@ -2541,6 +2830,8 @@
       }
       return [`Je révise le cours ${course.code} « ${course.title} »${examLabel(course)}. ${local ? 'Le texte des fichiers du cours suit, entre balises <cours>, avec les numéros de page.' : 'Je te joins les slides d’un chapitre.'}`,
         course.material && `Matière de l’examen : ${course.material}`,
+        part && `Ces fichiers sont longs : voici la partie ${part[0]} sur ${part[1]}. Fais les fiches de cette partie seulement.`,
+        files.length > 0 && `Fichiers joints, avec le chemin à écrire dans « sources » : ${files.join(' ; ')}.`,
         chapter && `Mets toutes les fiches dans le chapitre « ${chapter} ».`,
         existing.length > 0 && `Fiches déjà écrites pour ce cours, avec leur identifiant entre crochets (ne les refais pas ; cite ces identifiants dans « concepts » quand un exercice s’en sert) : ${existing.slice(0, 200).join(' ; ')}`,
         local && 'Dans « sources », reprends exactement le chemin donné dans fichier="…" et le numéro de [page N] où la notion apparaît.',
@@ -2551,35 +2842,83 @@
         JSON.stringify(schema, null, 1)].filter(Boolean).join('\n\n')
     }
 
-    // On a phone: through the share sheet, to the AI app the student already has, with the course's files if they are there.
-    async function sendToApp({ title, prompt, file, course, sources = [] }) {
+    // One of the student's apps, among those of the device. `use` is mobile.pen or mobile.ai. Gives false when nothing was chosen.
+    async function chooseApp(use) {
+      const pen = use === mobile.pen
+      const apps = await use.apps()
+      const choice = h('select', { 'aria-label': 'App' }, h('option', { value: '' }, pen ? 'Aucune : je l’ouvre moi-même' : 'Aucune : demander à chaque fois'),
+        apps.map(app => h('option', { value: app.id, selected: app.id === use.app?.id }, app.label)))
+      if (await modal([h('h2', {}, pen ? 'Dans quelle app écris-tu ?' : 'Quelle est ton app d’IA ?'),
+        h('p', { class: 'muted small' }, pen ? 'Nebo, Goodnotes, Samsung Notes… Blocus l’ouvrira après avoir copié l’énoncé.' : 'Claude, ChatGPT… Blocus lui enverra tes questions en un geste, avec les fichiers du cours. Elle répond avec ton propre compte.'),
+        choice, dialogButtons('Annuler', 'Choisir')]) !== 'ok') return false
+      const app = apps.find(item => item.id === choice.value)
+      use.app = { id: app?.id ?? '', label: app?.label ?? 'aucune' }
+      return true
+    }
+
+    // Next to the AI buttons: where the question goes. No app says which conversation is open, so « même » copies and lets the student paste.
+    const aiConversation = () => mobile && !aiTool() && mobile.ai.app?.id && h('button', { type: 'button', class: 'link-btn small', title: 'Changer',
+      onclick: () => { mobile.ai.follow = !mobile.ai.follow; render() } }, `${mobile.ai.app.label} : ${mobile.ai.follow ? 'même conversation' : 'nouvelle conversation'}`)
+
+    // On a phone: to the AI app the student already has, with the course's files that are there (`made`: a file made by Blocus).
+    // Once that app is chosen, one press is enough; `edit` shows the question first.
+    async function sendToApp({ title, prompt, file, course, sources = [], made = null, all = false, edit = false }) {
+      const { ai } = mobile
       const paths = file ? [file.path] : [...new Set(sources.map(source => source.path))]
       const present = []
       for (const path of paths) if (await mobile.present(course.code, path)) present.push(path)
-      const area = h('textarea', { value: prompt, rows: 9, 'aria-label': 'Question' })
-      const boxes = present.map(path => h('input', { type: 'checkbox', checked: present.length < 4, value: path }))
-      const note = h('p', { class: 'muted small', role: 'status' }, 'Tu peux compléter la question avant de l’envoyer.')
-      const send = async () => {
-        const copied = copyText(area.value)
+      const byDefault = all || present.length < 4
+      // Gives what to tell the student.
+      const deliver = async (text, chosen, app, follow = false) => {
+        const copied = await mobile.copyText(text).then(() => true, () => false)
+        const paste = app?.id ? `colle-la dans ${app.label}` : 'colle-la dans ton IA'
         try {
-          await mobile.send(area.value, course.code, boxes.filter(box => box.checked).map(box => box.value))
-          note.textContent = copied ? 'La question est aussi copiée : si ton IA s’ouvre sans elle, colle-la dans la conversation.' : ''
+          if (follow) {
+            await ai.open()
+            return `Question copiée : ${paste} (appui long, puis « Coller »).`
+          }
+          await mobile.send(text, { code: course.code, paths: chosen, file: made, app })
+          return `${app?.id ? `Envoyé à ${app.label}.` : ''}${copied ? ' Si la question n’y est pas, colle-la : elle est copiée.' : ''}`.trim()
         } catch (error) {
-          note.textContent = `Partage impossible (${error.message}).${copied ? ' La question est copiée : colle-la dans ton IA.' : ''}`
+          // An app that has gone, or that takes no file: the share sheet shows the ones that do.
+          if (app?.id) return deliver(text, chosen, null)
+          return `Partage impossible (${error.message}).${copied ? ` La question est copiée : ${paste}.` : ''}`
         }
       }
-      const dialog = h('dialog', { class: 'ai-dialog', onclose: () => dialog.remove() },
+      if (ai.app?.id && !edit) {
+        const told = await deliver(prompt, byDefault ? present : [], ai.app, ai.follow && !made)
+        // A dialog hides the toasts: the one that is open says it.
+        if (document.querySelector('dialog[open]')) return told
+        return void toast(told, () => sendToApp({ title, prompt, file, course, sources, made, all, edit: true }), 'Modifier la question')
+      }
+      const area = h('textarea', { value: prompt, rows: 9, 'aria-label': 'Question' })
+      const boxes = present.map(path => h('input', { type: 'checkbox', checked: byDefault, value: path }))
+      const note = h('p', { class: 'muted small', role: 'status' }, 'Tu peux compléter la question avant de l’envoyer.')
+      const press = follow => async () => {
+        if (ai.apps && !ai.app && !await chooseApp(ai)) return
+        label()
+        note.textContent = await deliver(area.value, boxes.filter(box => box.checked).map(box => box.value), ai.app, follow)
+      }
+      const main = h('button', { type: 'button', class: 'btn primary', onclick: press(false) })
+      const again = h('button', { type: 'button', class: 'btn', onclick: press(true) }, 'Suite dans la même conversation')
+      const other = h('button', { type: 'button', class: 'link-btn small', onclick: () => chooseApp(ai).then(label) }, 'Changer d’app')
+      const label = () => {
+        main.textContent = ai.app?.id ? `Envoyer à ${ai.app.label}` : 'Envoyer à mon IA'
+        again.hidden = Boolean(made) || !ai.app?.id
+        other.hidden = !ai.app
+      }
+      label()
+      const dialog = h('dialog', { class: 'ai-dialog', onclose: () => { dialog.remove(); render() } },
         h('div', { class: 'stack', style: 'gap: 12px' },
           h('div', { class: 'section-head' }, h('h2', {}, title), h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Fermer', onclick: () => dialog.close() }, '×')),
           area,
           present.length > 0 && h('div', {}, h('h3', {}, 'Joindre les fichiers du cours'),
             h('div', { class: 'check-list' }, present.map((path, index) => h('label', {}, boxes[index], h('span', {}, path))))),
           paths.length > present.length && h('p', { class: 'muted small' }, 'Un fichier cité n’est pas sur ton appareil : ajoute-le depuis la page du cours pour que l’IA s’appuie dessus.'),
-          h('div', { class: 'actions', style: 'margin-top: 0' },
-            h('button', { type: 'button', class: 'btn primary', onclick: send }, 'Envoyer à mon IA'),
-            h('button', { type: 'button', class: 'btn', onclick: () => { note.textContent = copyText(area.value) ? 'Question copiée : colle-la dans ton IA.' : 'Copie impossible : sélectionne le texte et copie-le à la main.' } }, 'Copier la question')),
+          h('div', { class: 'actions', style: 'margin-top: 0' }, main, again,
+            h('button', { type: 'button', class: 'btn', onclick: () => mobile.copyText(area.value).then(() => { note.textContent = 'Question copiée : colle-la dans ton IA.' }, () => { note.textContent = 'Copie impossible : sélectionne le texte et copie-le à la main.' }) }, 'Copier la question'), other),
           note,
-          h('p', { class: 'muted small' }, 'Choisis Claude, ChatGPT ou une autre app dans le menu de partage : elle répond avec ton propre compte. Rien n’est envoyé avant.')))
+          h('p', { class: 'muted small' }, 'Claude, ChatGPT ou une autre app répond avec ton propre compte. Rien n’est envoyé avant que tu le demandes.')))
       document.body.append(dialog)
       dialog.showModal()
     }
@@ -2663,12 +3002,12 @@
     }
 
     // Starts (or restarts) a conversation shown in the page at `key`. Without a local AI, opens the web dialog instead.
-    function tutor(key, { course, ask: question, context, sources = [], system, long = false, raw = false, suggestions = [], web, onDone }) {
+    function tutor(key, { course, ask: question, context, sources = [], system, long = false, raw = false, suggestions = [], web, onDone, parsed = null, part = null }) {
       const tool = aiTool()
       if (!tool) return openAI({ ...web ?? { title: 'Demander à l’IA', prompt: `${context}\n\n${question}` }, course, sources })
       const running = aiSessions.get(key)
       if (running?.controller) return
-      const session = { key, code: course.code, tool, system: system ?? tutorRules(course), context, sources, long, raw, suggestions, onDone, messages: [] }
+      const session = { key, code: course.code, tool, system: system ?? tutorRules(course), context, sources, long, raw, suggestions, onDone, parsed, part, messages: [] }
       aiSessions.set(key, session)
       aiSend(session, question)
     }
@@ -2735,7 +3074,7 @@
     }
 
     const answerBody = (session, message) => session.raw
-      ? [h('p', { class: 'ai-wait' }, message.text ? `Rédaction des fiches · ${Math.round(message.text.length / 1000)} k caractères reçus` : 'Lecture des fichiers et préparation')]
+      ? [h('p', { class: 'ai-wait' }, session.part ? `Partie ${session.part[0]} sur ${session.part[1]} · ` : '', message.text ? `Rédaction des fiches · ${Math.round(message.text.length / 1000)} k caractères reçus` : 'Lecture des fichiers et préparation')]
       : message.text ? [message.notice && h('p', { class: 'warn-note small' }, message.notice), aiRich(message.text, session)] : [h('p', { class: 'ai-wait' }, 'Réflexion')]
     // AI answers are Markdown: headings become bold lines and rules disappear; the rest is what sheets already use.
     const aiRich = (text, session) => citeLinks(rich(text.replace(/^#{1,6}[ \t]+(.+?)[ \t]*#*$/gm, '**$1**').replace(/^[ \t]*(-{3,}|\*{3,})[ \t]*$/gm, '')), session)
@@ -2788,6 +3127,11 @@
             message.error ? h('p', {}, message.error)
               : message.pending ? answerBody(session, message)
                 : session.raw ? null : [message.notice && h('p', { class: 'warn-note small' }, message.notice), aiRich(message.text, session), message.stopped && h('p', { class: 'muted small' }, 'Arrêté.')])),
+        !busy && session.raw && (session.messages.at(-1).error || session.messages.at(-1).stopped) && h('div', {}, h('button', { type: 'button', class: 'btn', onclick: () => {
+          session.messages.splice(-1, 1, { role: 'assistant', text: '', pending: true })
+          run(session)
+          render()
+        } }, session.part ? `Réessayer la partie ${session.part[0]}` : 'Réessayer')),
         extra?.(session),
         !busy && !session.raw && session.suggestions.length > 0 && h('div', { class: 'actions', style: 'margin-top: 0' },
           session.suggestions.map(text => h('button', { type: 'button', class: 'btn', onclick: () => aiSend(session, text) }, text))),
@@ -2827,7 +3171,7 @@
       const panel = item?.kind === 'quiz' && ui.quiz?.code === course.code ? renderQuiz(course)
         : item?.kind === 'edit-concept' ? renderSheetEditor(course, 'concept', item.id)
           : item?.kind === 'edit-exercise' ? renderSheetEditor(course, 'exercise', item.id)
-            : item?.kind === 'create' ? renderCreate(course)
+            : item?.kind === 'create' ? renderCreate(course) : item?.kind === 'errors' ? renderErrors(course)
               : concept ? renderConcept(course, concept)
                 : exercise ? renderExercise(course, exercise)
                   : itemSlugs[item?.kind] ? h('section', { class: 'panel stack' }, h('h2', {}, 'Fiche introuvable'),
@@ -2929,7 +3273,9 @@
           h('div', { class: 'actions' },
             due.length > 0 && h('button', { type: 'button', class: 'btn primary', onclick: () => update(() => reviewDue(course, due)) }, `Réviser maintenant (${due.length})`),
             h('button', { type: 'button', class: `btn${due.length || next ? '' : ' primary'}`, onclick: () => startQuiz(course, concepts, 'Tout le cours') }, 'M’interroger'),
-            mobile && exercises.length > 0 && h('button', { type: 'button', class: 'btn', onclick: () => openSeries(course) }, icon('pen'), 'Exercices au stylet'))),
+            mobile && exercises.length > 0 && h('button', { type: 'button', class: 'btn', onclick: () => openSeries(course) }, icon('pen'), 'Exercices au stylet'),
+            mobile && exercises.length > 0 && h('button', { type: 'button', class: 'btn', onclick: () => { const last = lastSent(); openCorrection(last?.course === course ? last : { course }) } }, 'Corriger ma copie'),
+            course.errors.length > 0 && h('button', { type: 'button', class: 'btn', onclick: () => go('errors') }, `Carnet d’erreurs (${course.errors.length})`))),
         next && h('div', { class: 'resume' },
           h('span', { class: 'muted small' }, understood ? 'Reprendre où tu en es' : 'Par où commencer'),
           h('strong', {}, inline(next[1].title)),
@@ -3023,6 +3369,7 @@
             h('button', { type: 'button', class: 'btn primary', 'data-key': 'understood', onclick: () => judge(true) }, next ? 'Compris, suivant' : 'Compris'),
             h('button', { type: 'button', class: 'btn', onclick: () => judge(false) }, 'À revoir'),
             h('button', { type: 'button', class: 'btn', onclick: () => explainConcept(course, concept) }, icon('ai'), 'Expliquer avec l’IA'),
+            aiConversation(),
             concept.questions.length > 0 && h('button', { type: 'button', class: 'btn', onclick: () => startQuiz(course, [concept], concept.title) }, 'M’interroger'),
             h('button', { type: 'button', class: 'link-btn small', onclick: () => go('edit-concept', concept.id) }, 'Modifier'))),
         aiPanel(`concept:${course.code}:${concept.id}`),
@@ -3055,7 +3402,9 @@
           h('p', { class: 'muted small' }, h('span', { class: 'pill' }, exerciseKinds[exercise.kind]), ' ', h('span', { class: `status ${statusClass(state)}` }), ` ${statusLabel(state)}`),
           h('div', { class: 'actions' },
             mobile && h('button', { type: 'button', class: 'btn', onclick: () => openPen(course, exercise) }, icon('pen'), 'Faire au stylet'),
+            mobile && h('button', { type: 'button', class: 'btn', onclick: () => openCorrection({ course, exercises: [exercise] }) }, 'Corriger ma copie'),
             h('button', { type: 'button', class: 'btn', onclick: () => hint(shown - 1) }, icon('ai'), 'Un indice de l’IA'),
+            aiConversation(),
             h('button', { type: 'button', class: 'link-btn small', onclick: () => go('edit-exercise', exercise.id) }, 'Modifier'))),
         exercise.statement && h('div', { class: 'lead' }, rich(exercise.statement, course)),
         isProof && shown === 0 && h('p', { class: 'muted small' }, 'Rédige d’abord la démonstration de mémoire sur papier, puis dévoile les étapes une à une pour comparer.'),
@@ -3070,7 +3419,9 @@
           shown > 0 && h('button', { type: 'button', class: 'link-btn small', onclick: () => reveal(0) }, 'Recommencer'),
           finished && [
             h('button', { type: 'button', class: 'btn primary', onclick: () => update(() => mark(course, exercise.id, true)) }, isProof ? 'Je la sais' : 'Réussi'),
-            h('button', { type: 'button', class: 'btn', onclick: () => update(() => mark(course, exercise.id, false)) }, 'À refaire')]),
+            h('button', { type: 'button', class: 'btn', onclick: () => update(() => mark(course, exercise.id, false)) }, 'À refaire')],
+          h('button', { type: 'button', class: 'link-btn small', onclick: () => writeError(course, exercise) }, 'Noter une erreur')),
+        errorsOf(course, exercise.id).length > 0 && h('div', { class: 'stack', style: 'gap: 8px' }, h('h3', {}, 'Mes erreurs sur cet exercice'), errorsOf(course, exercise.id).map(entry => errorItem(course, entry))),
         sourceLinks(course, exercise.sources),
         exercise.concepts.length > 0 && h('div', {},
           h('h3', {}, 'Notions utilisées'),
@@ -3083,17 +3434,6 @@
 
     const withoutMarks = title => title.replace(/[`*]/g, '')
 
-    // The app the student writes in, among those of the device. Gives false when nothing was chosen.
-    async function chooseNotesApp() {
-      const apps = await mobile.pen.apps()
-      const choice = h('select', { 'aria-label': 'App' }, h('option', { value: '' }, 'Aucune : je l’ouvre moi-même'),
-        apps.map(app => h('option', { value: app.id, selected: app.id === mobile.pen.app?.id }, app.label)))
-      if (await modal([h('h2', {}, 'Dans quelle app écris-tu ?'), h('p', { class: 'muted small' }, 'Nebo, Goodnotes, Samsung Notes… Blocus l’ouvrira après avoir copié l’énoncé.'), choice, dialogButtons('Annuler', 'Choisir')]) !== 'ok') return false
-      const app = apps.find(item => item.id === choice.value)
-      mobile.pen.app = { id: app?.id ?? '', label: app?.label ?? 'aucune' }
-      return true
-    }
-
     // The text of a sheet, laid out off the screen and drawn as a picture.
     async function drawSheet(course, exercise) {
       const sheet = h('div', { class: 'pen-sheet', 'aria-hidden': 'true' }, h('h2', {}, inline(exercise.title)), rich(exercise.statement, course))
@@ -3105,8 +3445,8 @@
       } finally { sheet.remove() }
     }
 
-    // Shows the picture that load() gives, and sends it. `tools(picture, show)` gives more buttons for it.
-    function openPicture({ title, load, tools = () => [] }) {
+    // Shows the picture that load() gives, and sends it. `tools(picture, show)` gives more buttons for it, `after` is for the way back.
+    function openPicture({ title, load, after, tools = () => [] }) {
       const { pen } = mobile
       let picture = null
       const place = h('div', { class: 'pen-picture' })
@@ -3115,7 +3455,7 @@
       const copyLabel = () => pen.app?.id ? `Copier et ouvrir ${pen.app.label}` : pen.apps && !pen.app ? 'Copier et ouvrir mon app' : 'Copier l’image'
       const copy = h('button', { type: 'button', class: 'btn primary', onclick: async () => {
         try {
-          if (pen.apps && !pen.app && !await chooseNotesApp()) return
+          if (pen.apps && !pen.app && !await chooseApp(pen)) return
           copy.textContent = copyLabel()
           await pen.copy(picture.canvas)
           note.textContent = 'Énoncé copié. Dans ton app : appui long sur la page, puis « Coller ».'
@@ -3138,18 +3478,19 @@
       const dialog = h('dialog', { class: 'ai-dialog', onclose: () => dialog.remove() },
         h('div', { class: 'stack', style: 'gap: 12px' },
           h('div', { class: 'section-head' }, h('h2', {}, inline(title)), h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Fermer', onclick: () => dialog.close() }, '×')),
-          place, h('div', { class: 'actions', style: 'margin-top: 0' }, copy, share), more, note))
+          place, h('div', { class: 'actions', style: 'margin-top: 0' }, copy, share, after && h('button', { type: 'button', class: 'btn', onclick: () => { dialog.close(); after() } }, 'Corriger ma copie')), more, note))
       document.body.append(dialog)
       dialog.showModal()
       show()
     }
 
     function openPen(course, exercise) {
+      rememberSent(course, [exercise])
       // The planner can be read again while another app is in front: always the sheet it holds now.
       const live = () => findCourse(course.code)?.academy.exercises.find(entry => entry.id === exercise.id) ?? exercise
       const keep = cuts => { live().cuts = cuts; if (!cuts) delete live().cuts; save() }
       openPicture({
-        title: exercise.title,
+        title: exercise.title, after: () => openCorrection({ course, exercises: [live()] }),
         load: () => mobile.pen.withPdfs(course.code, open => mobile.pen.statement(open, live(), () => drawSheet(course, live()))),
         tools: (picture, show) => {
           const cut = async () => {
@@ -3168,6 +3509,130 @@
             : [button('Découper dans le PDF', cut), live().cuts && button('Chercher dans le PDF', () => { keep(null); show() })]
         },
       })
+    }
+
+    // The exercises last sent to the handwriting app: a copy shared with Blocus is most likely theirs. On this device only,
+    // and kept over a restart: Android closes Blocus when another app needs the memory.
+    const sentKey = 'blocus-dernier-exercice'
+    const rememberSent = (course, exercises) => localStorage.setItem(sentKey, JSON.stringify({ code: course.code, ids: exercises.map(entry => entry.id) }))
+    function lastSent() {
+      let last = null
+      try { last = JSON.parse(localStorage.getItem(sentKey)) } catch {}
+      const course = findCourse(last?.code)
+      const exercises = course?.academy.exercises.filter(entry => list(last.ids).includes(entry.id)) ?? []
+      return exercises.length ? { course, exercises } : null
+    }
+
+    const correctionPrompt = (course, exercises) => [
+      `Je prépare l’examen du cours ${course.code} « ${course.title} »${examLabel(course)}. Le PDF joint contient ${exercises.length > 1 ? 'mes copies manuscrites de plusieurs exercices, avec leurs énoncés' : 'un énoncé, puis ma copie manuscrite'}. Corrige-la.`,
+      '1. Commence par retranscrire en bref ce que tu lis. Si un passage est illisible, dis lequel et ne devine pas.\n2. Compare avec la correction de référence. Une autre méthode juste est juste.\n3. S’il y a une erreur, montre seulement la première : où elle est, pourquoi c’est faux, et un indice pour repartir. N’écris pas la suite de la solution : je dois la trouver.\n4. Si tout est juste, dis-le, et signale ce qui coûterait des points à l’examen (étape non justifiée, notation, conclusion absente).\n5. Termine par une ligne « À retenir : … », en une phrase.',
+      exercises.length > 1 && 'Fais ces cinq points pour chaque exercice, sous son titre.',
+      course.rules && `Consignes de l’examen : ${course.rules}`,
+      'Réponds en français simple.',
+      ...exercises.map(exercise => [`${exerciseKinds[exercise.kind]} « ${exercise.title} »`, exercise.statement && `Énoncé :\n${exercise.statement}`,
+        exercise.steps.length ? `Correction de référence :\n${exercise.steps.map((step, index) => `${index + 1}. ${step.title ? `${step.title} : ` : ''}${step.text}`).join('\n')}` : 'Je n’ai pas de correction de référence : dis à quel point tu es sûr de toi.'].filter(Boolean).join('\n\n')),
+    ].filter(Boolean).join('\n\n')
+
+    // The handwritten copy, from the notes app: sent to the AI with the statement and the sheet's correction, then judged by the student.
+    function openCorrection({ course = academyCourse() ?? active()[0], exercises = [], files = [], text = '' } = {}) {
+      const copies = [...files]
+      let done = false
+      const withExercises = active().filter(entry => entry.academy.exercises.length)
+      const several = exercises.length > 1 ? { code: course.code, exercises } : null
+      const note = h('p', { class: 'muted small', role: 'status' })
+      const shown = h('ul', { class: 'rich small' })
+      const field = h('textarea', { rows: 5, value: text, placeholder: 'Colle ici la réponse de l’IA pour la garder avec l’exercice.', 'aria-label': 'Correction reçue' })
+      const courseField = h('select', { 'aria-label': 'Cours', onchange: () => fill() }, withExercises.map(entry => h('option', { value: entry.code, selected: entry.code === course?.code }, entry.code)))
+      const exerciseField = h('select', { 'aria-label': 'Exercice', onchange: () => paint() })
+      const fill = () => {
+        const chosen = findCourse(courseField.value)
+        exerciseField.replaceChildren(...[several?.code === chosen.code && h('option', { value: '' }, `La série : ${plural(several.exercises.length, 'exercice')}`),
+          ...chosen.academy.exercises.map(entry => h('option', { value: entry.id, selected: !several && entry.id === exercises[0]?.id }, withoutMarks(entry.title)))].filter(Boolean))
+        paint()
+      }
+      const target = () => {
+        const chosen = findCourse(courseField.value)
+        return { course: chosen, exercises: exerciseField.value ? chosen.academy.exercises.filter(entry => entry.id === exerciseField.value) : several.exercises }
+      }
+      const pick = (label, props) => {
+        const input = h('input', { type: 'file', hidden: true, ...props, onchange: event => { copies.push(...event.target.files); input.value = ''; paint() } })
+        return [h('button', { type: 'button', class: 'btn', onclick: () => input.click() }, label), input]
+      }
+      const send = h('button', { type: 'button', class: 'btn primary', onclick: async () => {
+        const { course: from, exercises: chosen } = target()
+        send.disabled = true
+        try {
+          note.textContent = 'Je prépare le PDF…'
+          // The filled PDF of a series already holds its statements.
+          const picture = chosen.length === 1 ? await mobile.pen.withPdfs(from.code, open => mobile.pen.statement(open, chosen[0], () => drawSheet(from, chosen[0]))) : null
+          const { blob, dropped } = await mobile.pen.bundle(picture?.canvas, copies)
+          note.textContent = dropped ? `Copie trop longue : les ${dropped} dernières pages ne sont pas parties.` : ''
+          const told = await sendToApp({ title: 'Corriger ma copie', prompt: correctionPrompt(from, chosen), course: from, made: { name: 'ma-copie.pdf', blob } })
+          if (told) note.textContent += ` ${told}`
+        } catch (error) { note.textContent = `Copie illisible (${error.message}). Exporte-la en PDF ou en image depuis ton app.` } finally { send.disabled = false }
+      } }, icon('ai'), 'Faire corriger par mon IA')
+      const verdicts = h('div', { class: 'stack', style: 'gap: 8px' })
+      const paint = () => {
+        const { course: from, exercises: chosen } = target()
+        send.disabled = !copies.length
+        shown.replaceChildren(...copies.map(file => h('li', {}, file.name, ' ', h('button', { type: 'button', class: 'link-btn small', onclick: () => { copies.splice(copies.indexOf(file), 1); paint() } }, 'Retirer'))))
+        verdicts.replaceChildren(...chosen.map(exercise => {
+          const judge = ok => () => {
+            // The planner can be read again while this is open: always the course it holds now.
+            const live = findCourse(from.code)
+            if (!ok) keepCorrection(live, exercise, field.value)
+            mark(live, exercise.id, ok)
+            save()
+            done = true
+            toast(ok ? 'Noté : réussi.' : `Noté : à refaire.${field.value.trim() ? ' La correction est dans ton carnet d’erreurs.' : ''}`)
+            if (chosen.length === 1) dialog.close()
+          }
+          return h('div', { class: 'row' }, chosen.length > 1 && h('span', { style: 'flex: 1 1 200px' }, inline(exercise.title)),
+            h('button', { type: 'button', class: 'btn', onclick: judge(true) }, 'Réussi'), h('button', { type: 'button', class: 'btn', onclick: judge(false) }, 'À refaire'))
+        }))
+      }
+      if (!withExercises.length) return inform('Aucun exercice', 'Ajoute d’abord des exercices à un cours.')
+      const dialog = h('dialog', { class: 'ai-dialog', onclose: () => { dialog.remove(); if (done) render() } },
+        h('div', { class: 'stack', style: 'gap: 12px' },
+          h('div', { class: 'section-head' }, h('h2', {}, 'Corriger ma copie'), h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Fermer', onclick: () => dialog.close() }, '×')),
+          h('div', { class: 'row' }, courseField, exerciseField),
+          h('h3', {}, '1. Ta copie'),
+          !copies.length && h('p', { class: 'muted small' }, mobile.ios ? 'Dans ton app de notes, exporte la page en PDF ou en image dans Fichiers, puis choisis-la ici.'
+            : 'Dans ton app de notes : exporter la page, puis « Partager » vers Blocus. Ou choisis ici un fichier déjà enregistré.'),
+          shown, h('div', { class: 'row' }, pick('Choisir un fichier', { multiple: true, accept: 'image/*,application/pdf' }), pick('Prendre une photo', { accept: 'image/*', capture: 'environment' })),
+          h('div', { class: 'actions', style: 'margin-top: 0' }, send), note,
+          h('h3', {}, '2. La correction (facultatif)'),
+          field, h('div', {}, h('button', { type: 'button', class: 'btn', onclick: async () => {
+            const copied = await mobile.pasteText().catch(() => '')
+            copied ? field.value = copied : note.textContent = 'Rien à coller : copie d’abord la réponse de ton IA.'
+          } }, 'Coller la réponse')),
+          h('h3', {}, '3. Ton verdict'), verdicts))
+      fill()
+      document.body.append(dialog)
+      dialog.showModal()
+    }
+
+    // ---------- What went wrong, to read again before the exam ----------
+
+    function keepCorrection(course, exercise, text) {
+      if (text.trim()) course.errors.push({ sheet: exercise.id, date: today(), text: text.trim().slice(0, 8000) })
+    }
+    async function writeError(course, exercise) {
+      const field = h('textarea', { rows: 6, 'aria-label': 'Ce qui n’allait pas', placeholder: 'Où tu t’es trompé, et ce qu’il faut retenir.' })
+      const paste = mobile && h('button', { type: 'button', class: 'btn', onclick: async () => { field.value = await mobile.pasteText().catch(() => '') || field.value } }, 'Coller')
+      if (await modal([h('h2', {}, 'Noter une erreur'), field, paste && h('div', {}, paste), dialogButtons('Annuler', 'Garder')]) === 'ok') update(() => keepCorrection(findCourse(course.code) ?? course, exercise, field.value))
+    }
+    const errorItem = (course, entry) => h('div', { class: 'answer' }, h('p', { class: 'muted small' }, format(entry.date, { day: 'numeric', month: 'long' }), ' · ',
+      h('button', { type: 'button', class: 'link-btn small', onclick: () => removeWithUndo(course.errors, entry, 'Correction retirée.') }, 'Retirer')), aiRich(entry.text))
+    const errorsOf = (course, id) => course.errors.filter(entry => entry.sheet === id).sort((a, b) => b.date.localeCompare(a.date))
+    function renderErrors(course) {
+      const sheets = course.academy.exercises.map(exercise => [exercise, errorsOf(course, exercise.id)]).filter(([, entries]) => entries.length)
+      return h('section', { class: 'panel stack', ...color(course) },
+        h('div', { class: 'detail-head' }, h('span', { class: 'tag' }, course.code), h('h2', {}, 'Carnet d’erreurs')),
+        sheets.length ? h('p', { class: 'muted small' }, 'Tes corrections, exercice par exercice. À relire la veille de l’examen.')
+          : h('p', { class: 'muted' }, 'Rien pour l’instant. Sur un exercice raté, garde la correction : tu la retrouveras ici.'),
+        sheets.map(([exercise, entries]) => h('div', { class: 'stack', style: 'gap: 8px' },
+          h('h3', {}, h('button', { type: 'button', class: 'link-btn', onclick: () => go('exercise', exercise.id) }, inline(exercise.title))), entries.map(entry => errorItem(course, entry)))))
     }
 
     // Several exercises in one PDF, each with room to write: imported once in the app.
@@ -3208,6 +3673,7 @@
             }
           })
           if (closed) return
+          rememberSent(course, chosen)
           const file = sheet.finish()
           const name = `${safeName(course.code)} - exercices.pdf`
           const done = `PDF prêt : ${plural(chosen.length, 'énoncé')}, ${plural(sheet.pages, 'page')}.${texts ? ` ${texts} avec le texte de la fiche.` : ''}${missing ? ` ${plural(missing, 'PDF')} du cours ${missing > 1 ? 'manquent' : 'manque'} sur ton appareil.` : ''}`
@@ -3337,25 +3803,31 @@
       if (missing) notify(pictureNotice(missing))
     }
 
+    // The answer of an AI, or a file of sheets.
+    async function addSheets(course, text) {
+      let found
+      try { found = parseAcademy(text) } catch (error) {
+        throw error instanceof SyntaxError ? new Error('Ce n’est pas du JSON valable : vérifie que tu as copié tout le bloc.') : error
+      }
+      const sheets = readAcademy(found)
+      const failed = await unpackPictures(course.code, sheets, found.images)
+      const count = adoptAcademy(course, sheets)
+      if (!count) throw new Error('Aucune fiche valable dans ce texte.')
+      drafts.delete(`sheets ${course.code}`)
+      save()
+      Object.assign(ui, { view: 'academy', academyCourse: course.code, academyItem: null })
+      render()
+      toast(`${plural(count, 'fiche ajoutée', 'fiches ajoutées')} : relis-les, l’IA peut se tromper.`)
+      if (failed) notify(pictureNotice(failed))
+    }
+
     function renderCreate(course) {
       const pasted = draft(`sheets ${course.code}`, h('textarea', { placeholder: 'Colle ici la réponse de l’IA (le bloc JSON), ou le contenu d’un fichier de fiches.', 'aria-label': 'Réponse de l’IA', 'data-key': 'academy-paste' }))
       const result = h('p', { class: 'small', role: 'status' })
       const add = async text => {
-        try {
-          const found = parseAcademy(text)
-          const sheets = readAcademy(found)
-          const failed = await unpackPictures(course.code, sheets, found.images)
-          const count = adoptAcademy(course, sheets)
-          if (!count) throw new Error('Aucune fiche valable dans ce texte.')
-          drafts.delete(`sheets ${course.code}`)
-          save()
-          ui.academyItem = null
-          render()
-          toast(`${plural(count, 'fiche ajoutée', 'fiches ajoutées')}.`)
-          if (failed) notify(pictureNotice(failed))
-        } catch (error) {
+        try { await addSheets(course, text) } catch (error) {
           result.className = 'small danger'
-          result.textContent = error instanceof SyntaxError ? 'Ce n’est pas du JSON valable : vérifie que tu as copié tout le bloc.' : error.message
+          result.textContent = error.message
         }
       }
       const picker = h('input', { type: 'file', accept: mobile ? '' : 'application/json,.json', hidden: true, onchange: async event => {
@@ -3365,15 +3837,20 @@
       const tool = aiTool()
       return h('section', { class: 'panel stack', ...color(course) },
         h('div', { class: 'detail-head' }, h('span', { class: 'tag' }, course.code), h('h2', {}, 'Ajouter des fiches')),
-        tool && renderGenerate(course, tool),
+        (tool || mobile) && renderGenerate(course, tool),
         h('details', { class: 'stack', open: !tool },
-          h('summary', {}, tool ? `Avec ${mobile ? 'ton app Claude ou ChatGPT' : 'une IA dans ton navigateur'}, ou un fichier de fiches` : 'Avec ton IA, chapitre par chapitre'),
+          h('summary', {}, mobile ? 'La réponse de ton IA, ou un fichier de fiches' : tool ? 'Avec une IA dans ton navigateur, ou un fichier de fiches' : 'Avec ton IA, chapitre par chapitre'),
           h('div', { class: 'stack', style: 'gap: 10px; margin-top: 10px' },
-            h('ol', { class: 'rich' },
-              h('li', {}, 'Ouvre ton IA avec le prompt prêt à l’emploi.'),
-              h('li', {}, 'Joins-y les slides d’un chapitre (un ou deux fichiers à la fois donne de meilleures fiches).'),
-              h('li', {}, 'Copie sa réponse et colle-la ci-dessous. Relis les fiches : l’IA peut se tromper.')),
-            h('div', {}, h('button', { type: 'button', class: 'btn', onclick: () => openAI({ title: 'Créer les fiches avec l’IA', prompt: generatePrompt(course), course }) }, 'Ouvrir le prompt de création')),
+            mobile ? h('div', {}, h('button', { type: 'button', class: 'btn', onclick: async () => {
+              const copied = await mobile.pasteText().catch(() => '')
+              if (copied) return add(copied)
+              result.textContent = 'Rien à coller : copie d’abord la réponse de ton IA.'
+            } }, 'Coller la réponse')) : [
+              h('ol', { class: 'rich' },
+                h('li', {}, 'Ouvre ton IA avec le prompt prêt à l’emploi.'),
+                h('li', {}, 'Joins-y les slides d’un chapitre (un ou deux fichiers à la fois donne de meilleures fiches).'),
+                h('li', {}, 'Copie sa réponse et colle-la ci-dessous. Relis les fiches : l’IA peut se tromper.')),
+              h('div', {}, h('button', { type: 'button', class: 'btn', onclick: () => openAI({ title: 'Créer les fiches avec l’IA', prompt: generatePrompt(course), course }) }, 'Ouvrir le prompt de création'))],
             pasted,
             h('div', { class: 'actions', style: 'margin-top: 0' },
               h('button', { type: 'button', class: 'btn primary', onclick: () => add(pasted.value) }, 'Ajouter ces fiches'),
@@ -3386,7 +3863,28 @@
             h('button', { type: 'button', class: 'btn', onclick: () => newSheet(course, 'exercise') }, '+ Un exercice ou une démonstration'))))
     }
 
-    // Sheets written by the local AI from the text of chosen course files, previewed before they are added.
+    // The pages of these files in parts the AI can take one at a time. A file is only cut when it is too long by itself.
+    // Below the server's own limit (120 000): the page markers count too.
+    function splitFiles(files, limit = 100_000) {
+      const parts = [[]]
+      let room = limit
+      const open = () => { if (parts.at(-1).length) parts.push([]); room = limit }
+      for (const { path, sizes } of files) {
+        const total = sizes.reduce((sum, size) => sum + size, 0)
+        if ((total > room && total <= limit) || parts.at(-1).length === 40) open()
+        sizes.forEach((size, index) => {
+          if (size > room) open()
+          const last = parts.at(-1).at(-1)
+          if (last?.path === path) last.to = index + 1
+          else parts.at(-1).push({ path, from: index + 1, to: index + 1 })
+          room -= size
+        })
+      }
+      return parts
+    }
+
+    // Sheets written by the AI from the text of chosen course files, previewed before they are added. Without a tool (a phone
+    // without an API key), the files go to the student's own AI app, and its answer comes back by « Partager » or « Coller ».
     function renderGenerate(course, tool) {
       const key = `create:${course.code}`
       const state = localFiles[course.code]
@@ -3403,7 +3901,7 @@
           h('p', {}, h('strong', {}, `${plural(list(found.concepts).length, 'notion')} et ${plural(list(found.exercises).length, 'exercice')} prêts.`),
             already ? h('span', { class: 'muted' }, ` ${already} portent le titre d’une fiche existante.`) : ''),
           h('ul', { class: 'rich small' }, titles.slice(0, 40).map(title => h('li', {}, inline(title)))),
-          h('div', { class: 'actions', style: 'margin-top: 0' },
+          !session.controller && h('div', { class: 'actions', style: 'margin-top: 0' },
             h('button', { type: 'button', class: 'btn primary', onclick: () => {
               const count = adoptAcademy(course, found)
               aiSessions.delete(key)
@@ -3414,19 +3912,40 @@
             } }, 'Ajouter ces fiches'),
             h('button', { type: 'button', class: 'btn', onclick: () => { aiSessions.delete(key); render() } }, 'Jeter')))
       }
-      const generate = () => tutor(key, {
-        course, raw: true, long: true, ask: 'Écris les fiches de ces fichiers.',
-        system: `${tutorRules(course)}\nTu écris des fiches de révision pour Blocus et tu réponds UNIQUEMENT avec un bloc de code json, sans texte autour.`,
-        context: generatePrompt(course, { local: true, chapter: chosen.chapter.trim(), existing: [...course.academy.concepts, ...course.academy.exercises].map(item => `${item.title} [${item.id}]`) }),
-        sources: [...chosen.files].map(path => ({ path })),
-        onDone: (session, answer) => {
-          try { session.parsed = parseAcademy(answer.text) } catch { answer.error = 'L’IA n’a pas renvoyé des fiches lisibles. Réessaie avec moins de fichiers à la fois.' }
-        },
-      })
-      const busy = Boolean(aiSessions.get(key)?.controller)
+      const existing = () => [...course.academy.concepts, ...course.academy.exercises].map(item => `${item.title} [${item.id}]`)
+      const generate = async () => {
+        const paths = [...chosen.files]
+        const chapter = chosen.chapter.trim()
+        if (!tool) return openAI({ title: 'Créer les fiches avec l’IA', course, all: true, sources: paths.map(path => ({ path })), prompt: generatePrompt(course, { chapter, existing: existing(), files: paths }) })
+        chosen.reading = true
+        render()
+        const { files: read } = await api('POST', '/api/longueurs', { code: course.code, paths }).catch(() => ({ files: [] })).finally(() => { chosen.reading = false })
+        const parts = splitFiles(read)
+        const found = { concepts: [], exercises: [] }
+        // One part after the other; a part that fails can be asked again, and what the others gave stays.
+        const write = index => tutor(key, {
+          course, raw: true, long: true, ask: 'Écris les fiches de ces fichiers.', parsed: index ? found : null, part: parts.length > 1 ? [index + 1, parts.length] : null,
+          system: `${tutorRules(course)}\nTu écris des fiches de révision pour Blocus et tu réponds UNIQUEMENT avec un bloc de code json, sans texte autour.`,
+          context: generatePrompt(course, { local: true, chapter, part: parts.length > 1 ? [index + 1, parts.length] : null,
+            existing: [...existing(), ...[...found.concepts, ...found.exercises].map(item => `${item.title} [${item.id}]`)] }),
+          sources: parts.length > 1 ? parts[index] : paths.map(path => ({ path })),
+          onDone: (session, answer) => {
+            try {
+              const { concepts, exercises } = parseAcademy(answer.text)
+              found.concepts.push(...list(concepts))
+              found.exercises.push(...list(exercises))
+              session.parsed = found
+            } catch { answer.error = 'L’IA n’a pas renvoyé des fiches lisibles. Réessaie, avec moins de fichiers à la fois si cela recommence.'; return }
+            if (index + 1 < parts.length) write(index + 1)
+          },
+        })
+        write(0)
+      }
+      const busy = Boolean(aiSessions.get(key)?.controller) || Boolean(chosen.reading)
       return h('div', { class: 'stack', style: 'gap: 10px' },
         h('h3', {}, 'Avec l’IA, à partir des fichiers du cours'),
-        h('p', { class: 'muted small' }, `${tool.label} lit le texte des fichiers choisis et écrit les fiches (notions, questions, démonstrations, exercices, pages citées). Un chapitre à la fois donne de meilleures fiches ; compte une à trois minutes. Avec un ancien examen, tu obtiens un exercice corrigé par question. Les slides manuscrites ou scannées se lisent mal.`),
+        h('p', { class: 'muted small' }, tool ? `${tool.label} lit le texte des fichiers choisis et écrit les fiches (notions, questions, démonstrations, exercices, pages citées). Un chapitre à la fois donne de meilleures fiches ; compte une à trois minutes. Avec un ancien examen, tu obtiens un exercice corrigé par question. Les slides manuscrites ou scannées se lisent mal.`
+          : 'Coche les fichiers d’un chapitre (un ou deux donnent de meilleures fiches) : Blocus les envoie à ton app d’IA avec les consignes. Copie ensuite sa réponse et reviens ici.'),
         !token ? null : !state || state.loading ? h('p', { class: 'muted small' }, 'Lecture de ton dossier…')
           : !files.length ? h('p', { class: 'muted small' }, `Aucun fichier lisible pour ce cours : ${mobile ? 'ajoute' : 'télécharge'} d’abord les fichiers (page du cours).`)
             : h('div', { class: 'check-list' }, files.map(file => h('label', {},
@@ -3437,7 +3956,7 @@
           h('input', { type: 'text', value: chosen.chapter, placeholder: 'Nom du chapitre (facultatif), ex. Cours 5 · Graphes', 'aria-label': 'Nom du chapitre', 'data-key': 'generate-chapter',
             oninput: event => { chosen.chapter = event.target.value } }),
           h('button', { type: 'button', class: 'btn primary', disabled: busy || !chosen.files.size, onclick: generate },
-            icon('ai'), chosen.files.size ? `Générer les fiches (${plural(chosen.files.size, 'fichier')})` : 'Choisis des fichiers')),
+            icon('ai'), chosen.reading ? 'Lecture des fichiers…' : chosen.files.size ? `${tool ? 'Générer les fiches' : 'Envoyer à mon IA'} (${plural(chosen.files.size, 'fichier')})` : 'Choisis des fichiers')),
         aiPanel(key, preview))
     }
 

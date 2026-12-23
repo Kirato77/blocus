@@ -3,12 +3,16 @@ package io.github.kirato77.blocus;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.content.res.Resources;
+import android.database.Cursor;
 import android.net.Uri;
+import android.provider.OpenableColumns;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
@@ -16,6 +20,7 @@ import android.view.ViewGroup;
 import android.webkit.MimeTypeMap;
 import androidx.activity.result.ActivityResult;
 import androidx.core.content.FileProvider;
+import androidx.core.content.IntentCompat;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -36,6 +41,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import javax.crypto.Cipher;
@@ -155,19 +161,36 @@ public class NatifPlugin extends Plugin {
     public void copyImage(PluginCall call) {
         try {
             ClipboardManager clipboard = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
-            clipboard.setPrimaryClip(ClipData.newUri(getContext().getContentResolver(), "Énoncé", shared(call)));
+            clipboard.setPrimaryClip(ClipData.newUri(getContext().getContentResolver(), "Énoncé", sharedFile(call)));
             call.resolve();
         } catch (Exception error) {
             call.reject(String.valueOf(error.getMessage()), error);
         }
     }
 
-    /** The apps the student can open, by name; the ones that take a picture first, since a handwriting app is one of them. */
+    /** A text, for « Coller » in another app. */
+    @PluginMethod
+    public void copyText(PluginCall call) {
+        ClipboardManager clipboard = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+        clipboard.setPrimaryClip(ClipData.newPlainText("Blocus", call.getString("text", "")));
+        call.resolve();
+    }
+
+    /** What the student has copied in another app, when they ask to paste it: a WebView does not let the page read it. */
+    @PluginMethod
+    public void pasteText(PluginCall call) {
+        ClipboardManager clipboard = (ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+        ClipData clip = clipboard.getPrimaryClip();
+        CharSequence text = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).getText();
+        call.resolve(new JSObject().put("text", text == null ? "" : text.toString()));
+    }
+
+    /** The apps the student can open, by name; first the ones that take what is sent to them (a picture, a text). */
     @PluginMethod
     public void apps(PluginCall call) {
         PackageManager manager = getContext().getPackageManager();
         Set<String> takers = new HashSet<>();
-        for (ResolveInfo info : manager.queryIntentActivities(new Intent(Intent.ACTION_SEND).setType("image/png"), 0)) {
+        for (ResolveInfo info : manager.queryIntentActivities(new Intent(Intent.ACTION_SEND).setType(call.getString("type", "image/png")), 0)) {
             takers.add(info.activityInfo.packageName);
         }
         Map<String, String> labels = new TreeMap<>();
@@ -182,7 +205,7 @@ public class NatifPlugin extends Plugin {
         call.resolve(new JSObject().put("apps", apps));
     }
 
-    /** Next to Blocus when the screen is already shared between two apps, in its place otherwise. */
+    /** As the student left it: an AI app comes back on the same conversation. */
     @PluginMethod
     public void launch(PluginCall call) {
         Intent intent = getContext().getPackageManager().getLaunchIntentForPackage(call.getString("id", ""));
@@ -190,9 +213,130 @@ public class NatifPlugin extends Plugin {
             call.reject("app introuvable");
             return;
         }
-        if (getActivity().isInMultiWindowMode()) intent.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT);
-        getActivity().startActivity(intent);
-        call.resolve();
+        start(call, intent);
+    }
+
+    /** A text and files, straight to one app. Refused when that app does not take them: the page then opens the share sheet. */
+    @PluginMethod
+    public void send(PluginCall call) {
+        try {
+            ArrayList<Uri> uris = new ArrayList<>();
+            Set<String> types = new HashSet<>();
+            for (Object path : call.getArray("files", new JSArray()).toList()) {
+                File file = new File(getContext().getDataDir(), path.toString());
+                uris.add(FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", file));
+                String type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(MimeTypeMap.getFileExtensionFromUrl(Uri.fromFile(file).toString()).toLowerCase());
+                types.add(type == null ? "application/octet-stream" : type);
+            }
+            Intent intent = new Intent(uris.size() > 1 ? Intent.ACTION_SEND_MULTIPLE : Intent.ACTION_SEND)
+                .setPackage(call.getString("id", ""))
+                .setType(uris.isEmpty() ? "text/plain" : types.size() == 1 ? types.iterator().next() : "*/*")
+                .putExtra(Intent.EXTRA_TEXT, call.getString("text", ""));
+            if (uris.size() > 1) intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris);
+            else if (!uris.isEmpty()) intent.putExtra(Intent.EXTRA_STREAM, uris.get(0));
+            if (!uris.isEmpty()) {
+                // The right to read them goes with the clip, not with the extras.
+                ClipData clip = ClipData.newRawUri("", uris.get(0));
+                for (Uri uri : uris.subList(1, uris.size())) clip.addItem(new ClipData.Item(uri));
+                intent.setClipData(clip);
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            }
+            List<ResolveInfo> takers = getContext().getPackageManager().queryIntentActivities(intent, 0);
+            if (takers.isEmpty()) throw new IOException("cette app ne prend pas ces fichiers");
+            intent.setClassName(takers.get(0).activityInfo.packageName, takers.get(0).activityInfo.name);
+            start(call, intent);
+        } catch (Exception error) {
+            call.reject(String.valueOf(error.getMessage()), error);
+        }
+    }
+
+    /**
+     * Next to Blocus on a tablet, or when the screen is already shared between two apps; in its place on a phone. Android
+     * splits the screen by itself since version 12L; an older one, or a maker that does not follow, opens the app in full.
+     */
+    private void start(PluginCall call, Intent intent) {
+        boolean tablet = Resources.getSystem().getConfiguration().smallestScreenWidthDp >= 600;
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        if (getActivity().isInMultiWindowMode() || (tablet && call.getBoolean("beside", true))) intent.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT);
+        try {
+            getActivity().startActivity(intent);
+            call.resolve();
+        } catch (Exception error) {
+            call.reject(String.valueOf(error.getMessage()), error);
+        }
+    }
+
+    // What another app has shared with Blocus, until the page takes it.
+    private Intent shared = null;
+
+    @Override
+    public void load() {
+        take(getActivity().getIntent());
+    }
+
+    @Override
+    protected void handleOnNewIntent(Intent intent) {
+        super.handleOnNewIntent(intent);
+        if (take(intent)) notifyListeners("shared", new JSObject());
+    }
+
+    private boolean take(Intent intent) {
+        String action = intent == null ? null : intent.getAction();
+        if (!Intent.ACTION_SEND.equals(action) && !Intent.ACTION_SEND_MULTIPLE.equals(action)) return false;
+        // Opened again from the list of recent apps: this was taken the first time.
+        if ((intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return false;
+        shared = intent;
+        return true;
+    }
+
+    /** Gives it once: its text, and its files copied into the cache, since the right to read them does not last. */
+    @PluginMethod
+    public void received(PluginCall call) {
+        Intent intent = shared;
+        shared = null;
+        JSArray files = new JSArray();
+        JSObject result = new JSObject().put("files", files);
+        if (intent == null) {
+            call.resolve(result);
+            return;
+        }
+        getActivity().setIntent(new Intent(Intent.ACTION_MAIN));
+        List<Uri> uris = new ArrayList<>();
+        if (Intent.ACTION_SEND.equals(intent.getAction())) uris.add(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri.class));
+        else uris.addAll(Objects.requireNonNullElse(IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri.class), new ArrayList<>()));
+        CharSequence text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        result.put("text", text == null ? "" : text.toString());
+        File folder = new File(getContext().getCacheDir(), "recus");
+        File[] before = folder.listFiles();
+        if (before != null) for (File file : before) file.delete();
+        folder.mkdirs();
+        ContentResolver resolver = getContext().getContentResolver();
+        for (Uri uri : uris) {
+            // Only what another app hands over itself: an address into Blocus's own files is refused.
+            if (uri == null || files.length() == 20 || !ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) continue;
+            if (String.valueOf(uri.getAuthority()).startsWith(getContext().getPackageName())) continue;
+            File target = new File(folder, String.valueOf(files.length()));
+            String name = "";
+            try (Cursor cursor = resolver.query(uri, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+                if (cursor != null && cursor.moveToFirst()) name = cursor.getString(0);
+            } catch (Exception error) {
+                // Without a name.
+            }
+            try (InputStream input = resolver.openInputStream(uri); OutputStream output = new FileOutputStream(target)) {
+                byte[] piece = new byte[65536];
+                long size = 0;
+                for (int count; (count = input.read(piece)) > 0; ) {
+                    size += count;
+                    if (size > 100_000_000) throw new IOException("plus de 100 Mo");
+                    output.write(piece, 0, count);
+                }
+                files.put(new JSObject().put("path", "recus/" + target.getName()).put("name", name).put("type", resolver.getType(uri)));
+            } catch (Exception error) {
+                target.delete();
+                result.put("error", String.valueOf(error.getMessage()));
+            }
+        }
+        call.resolve(result);
     }
 
     /** Where the student wants it, in the system's own window: for an app that only opens files from its own menus. */
@@ -298,7 +442,7 @@ public class NatifPlugin extends Plugin {
         return new File(getContext().getCacheDir(), call.getString("path", ""));
     }
 
-    private Uri shared(PluginCall call) {
+    private Uri sharedFile(PluginCall call) {
         return FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", cached(call));
     }
 

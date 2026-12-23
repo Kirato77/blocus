@@ -13,7 +13,7 @@ import { createInterface } from 'node:readline'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { fileURLToPath } from 'node:url'
-import { aiLimits, withExtracts } from './course-text.mjs'
+import { aiLimits, pageSizes, withExtracts } from './course-text.mjs'
 import { enrolledCourses, fileKey, findFiles } from './sites.mjs'
 
 // The executable carries the page; from the sources it sits next to this file.
@@ -582,6 +582,13 @@ const routes = {
     await rename(source, target)
     return { ok: true }
   },
+  // How long each page of these files is, for the page to cut what the AI cannot take at once.
+  'POST /api/longueurs': async request => {
+    const { code, paths } = await readBody(request)
+    const files = []
+    for (const path of (Array.isArray(paths) ? paths : []).slice(0, 200)) files.push({ path, sizes: await pageSizes(String(path), extractsOf(String(code ?? ''))) })
+    return { files }
+  },
   'POST /api/chercher': async request => {
     const { code } = await readBody(request)
     const root = await requireRoot()
@@ -894,6 +901,12 @@ if (isMain && process.argv[2] === '--test') {
   assert.match(cited, /\[page 1\]\n[^[]*5 sommets[^[]*\[page 2\]\n[^[]*6 sommets/)
   assert.ok(!cited.includes('[page 3]'))
   assert.match((await ask([{ path: 'slides.pdf' }], true)).prompt, /\[page 3\]\n[^[]*7 sommets/)
+  // Some pages only, and how long each one is.
+  const some = (await ask([{ path: 'slides.pdf', from: 2, to: 3 }], true)).prompt
+  assert.ok(!some.includes('[page 1]') && some.includes('[page 2]') && some.includes('[page 3]'))
+  const sizes = await pageSizes('slides.pdf', extractsOf('T1', () => sample))
+  assert.ok(sizes.length === 3 && sizes.every(size => size > 40))
+  assert.deepEqual([(await pageSizes('a.txt', extractsOf('T1', () => sample))).length, await pageSizes('absent.pdf', extractsOf('T1', () => sample))], [1, []])
   await writeFile(join(sample, 'T1', 'faux.pdf'), 'Pas un PDF, mais une page assez longue pour passer pour du texte.')
   await assert.rejects(ask([{ path: 'faux.pdf' }], true), /lisible dans faux\.pdf/)
   await rm(sample, { recursive: true, force: true })
